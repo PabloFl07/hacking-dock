@@ -6,6 +6,7 @@ from textual.app import App
 from textual.theme import Theme
 
 from hdock.constants import APP_NAME
+from hdock.tui.dialogs import ConfirmScreen
 from hdock.tui.main_screen import MainScreen
 
 THEME = Theme(
@@ -42,6 +43,8 @@ class HdockApp(App[None]):
     def __init__(self) -> None:
         super().__init__()
         self._main = MainScreen()
+        # Whether the question about quitting is open.
+        self._asking = False
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
         """So that the styles also load with Textual's other themes."""
@@ -52,10 +55,33 @@ class HdockApp(App[None]):
         self.theme = THEME.name
         self.push_screen(self._main)
 
-    async def run_async(self, **options: Any) -> None:
-        """On closing, waits for the actions under way: by then the terminal is back to normal.
+    async def action_quit(self) -> None:
+        """Replaces Textual's, for `q` and `^q`: a build under way is lost by quitting."""
+        if self._asking:
+            return
+        if not self._main.is_building():
+            self.exit()
+            return
 
-        Raises `HdockError` if any of them fails, because there is no longer a dialog to show it.
+        def answered(quit_now: bool | None) -> None:
+            self._asking = False
+            if quit_now:
+                self.exit()
+
+        self._asking = True
+        message = "A build is running. Quitting cancels it."
+        self.push_screen(
+            ConfirmScreen("Quit", message, "Quit", "Keep building", danger=True), answered
+        )
+
+    async def run_async(self, **options: Any) -> None:
+        """On closing, waits for what is under way: by then the terminal is back to normal.
+
+        Raises `HdockError` if any action fails, because there is no longer a dialog to show it.
         """
-        await super().run_async(**options)
-        await self._main.finish_actions()
+        try:
+            await super().run_async(**options)
+        finally:
+            # However it ends: the command does not finish while the build goes on.
+            self._main.stop_build()
+        await self._main.finish()

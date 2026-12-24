@@ -20,13 +20,14 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Static
 
 from hdock.constants import APP_NAME
-from hdock.core import engagements, images, paths, workspaces
+from hdock.core import engagements, images, paths, tools, workspaces
 from hdock.core.engagements import ActionResult, EngagementStatus, ForeignDir, State
 from hdock.core.errors import HdockError, HostError
 from hdock.core.images import Image
 from hdock.core.workspaces import Workspace
-from hdock.text import ago, image_size
-from hdock.tui.dialogs import ErrorScreen
+from hdock.text import image_size
+from hdock.tui.build import Build, BuildPanel
+from hdock.tui.dialogs import BuildScreen, ConfirmScreen, ErrorScreen, NewScreen, NoticeScreen
 from hdock.tui.widgets import (
     ACTIONS,
     BUSY_STYLE,
@@ -37,11 +38,13 @@ from hdock.tui.widgets import (
     KeyHint,
     ListPanel,
     Table,
+    built_text,
     created_text,
     modes_text,
 )
 
 REFRESH_SECONDS = 5
+BUILD_REFRESH_SECONDS = 0.25
 
 
 @dataclass(frozen=True)
@@ -50,16 +53,17 @@ class _Row:
     directory: str
 
 
-@dataclass
+# Without `eq`: two of them are never the same one, even with the same data.
+@dataclass(eq=False)
 class _Action:
     """An action under way. Its thread writes it, and it outlives the screen."""
 
     engagement_id: str
-    # "stopping", and how it ends: "stopped" or, if it already was, "was already stopped".
+    # Such as "stopping".
     name: str
-    done: str
-    unchanged: str
     operation: Callable[[str], ActionResult]
+    # Tells the user how it ended.
+    report: Callable[["_Action"], None]
     result: ActionResult | None = None
     error: HdockError | None = None
     ended: threading.Event = field(default_factory=threading.Event)
@@ -73,6 +77,10 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("s", "start"),
         Binding("x", "stop"),
+        Binding("n", "new"),
+        Binding("b", "build"),
+        Binding("c", "cancel_build"),
+        Binding("l", "toggle_output"),
         Binding("i", "toggle_images"),
         Binding("q", "app.quit"),
     ]
@@ -83,14 +91,15 @@ class MainScreen(Screen[None]):
     class Loaded(Message):
         rows: list[_Row]
         images: list[Image]
+        workspaces_dir: str
         foreign: list[ForeignDir]
         # The actions that had ended when the read started: the rows already show their effect.
-        settled: list[str]
+        settled: list[_Action]
 
     @dataclass
     class Failed(Message):
         error: HdockError
-        settled: list[str]
+        settled: list[_Action]
 
     @dataclass
     class Measured(Message):
@@ -106,8 +115,14 @@ class MainScreen(Screen[None]):
     def __init__(self) -> None:
         super().__init__()
         self._rows: dict[str, _Row] = {}
-        # By engagement. They stay until a later read shows their effect.
-        self._actions: dict[str, _Action] = {}
+        self._images: list[Image] = []
+        self._workspaces_dir = ""
+        # They stay until a later read shows their effect.
+        self._actions: list[_Action] = []
+        # The engagement just created, to select it as soon as it is in the list.
+        self._created: str | None = None
+        # The last one, under way or not.
+        self._last_build: Build | None = None
         # What the detail shows: the row and the action under way.
         self._detailed: _Row | None = None
         self._detailed_action: str | None = None
@@ -126,7 +141,7 @@ class MainScreen(Screen[None]):
                         (("ID", 16), ("State", 16), ("Modes", 10), ("Created", 22)),
                         id="engagements",
                     ),
-                    "There are no engagements.",
+                    "There are no engagements. Press n to create one.",
                     id="engagements-panel",
                 )
                 yield ListPanel(
@@ -134,11 +149,14 @@ class MainScreen(Screen[None]):
                     ImagesTable(
                         (("Tag", 30), ("Modes", 10), ("Built", 16), ("Size", 8)), id="images"
                     ),
-                    "There are no images.",
+                    "There are no images. Press b to build one.",
                     id="images-panel",
                 )
             yield Detail(id="detail", classes="panel")
+        yield BuildPanel()
         with Horizontal(id="keys"):
+            yield KeyHint("n", "New", "new")
+            yield KeyHint("b", "Build", "build")
             with Horizontal(classes="-wide-only"):
                 yield KeyHint("Tab", "Next panel", "app.focus_next")
             with Horizontal(classes="-narrow-only"):
@@ -149,6 +167,7 @@ class MainScreen(Screen[None]):
     def on_mount(self) -> None:
         self.reload()
         self.set_interval(REFRESH_SECONDS, self.reload)
+        self.set_interval(BUILD_REFRESH_SECONDS, self._show_build)
 
     # Data -------------------------------------------------------------------
 
@@ -158,7 +177,7 @@ class MainScreen(Screen[None]):
         if self._reading or self.app.screen is not self:
             return
         self._reading = True
-        settled = [action.engagement_id for action in self._actions.values() if action.reported]
+        settled = [action for action in self._actions if action.reported]
         self._read(not self._ready, settled)
 
     def _reload_now(self) -> None:
@@ -169,7 +188,7 @@ class MainScreen(Screen[None]):
             self.reload()
 
     @work(thread=True)
-    def _read(self, with_foreign: bool, settled: list[str]) -> None:
+    def _read(self, with_foreign: bool, settled: list[_Action]) -> None:
         try:
             rows = [
                 _Row(status, _short_path(paths.workspace_dir(status.id)))
@@ -178,15 +197,22 @@ class MainScreen(Screen[None]):
             foreign = []
             if with_foreign:
                 foreign = engagements.foreign_dirs()
-            self.post_message(self.Loaded(rows, images.list_all(), foreign, settled))
+            workspaces_dir = _short_path(paths.load_settings().workspaces_dir)
+            self.post_message(
+                self.Loaded(rows, images.list_all(), workspaces_dir, foreign, settled)
+            )
         except HdockError as error:
             self.post_message(self.Failed(error, settled))
 
     @on(Loaded)
     def _loaded(self, event: Loaded) -> None:
+        if self._closing_down():
+            return
         self._ready = True
         self._last_error = None
         self._rows = {row.status.id: row for row in event.rows}
+        self._images = event.images
+        self._workspaces_dir = event.workspaces_dir
         self._read_ended(event.settled)
         now = _now()
         self.query_one("#images-panel", ListPanel).fill(
@@ -202,6 +228,8 @@ class MainScreen(Screen[None]):
     @on(Failed)
     def _failed(self, event: Failed) -> None:
         """The last data stays. The same error is not repeated on every refresh."""
+        if self._closing_down():
+            return
         if self._ready:
             self._read_ended(event.settled)
         else:
@@ -215,10 +243,10 @@ class MainScreen(Screen[None]):
             exit_code = event.error.exit_code
         self._show_error(message, exit_code)
 
-    def _read_ended(self, settled: list[str]) -> None:
+    def _read_ended(self, settled: list[_Action]) -> None:
         self._reading = False
-        for engagement_id in settled:
-            del self._actions[engagement_id]
+        for action in settled:
+            self._actions.remove(action)
         self._show_engagements()
         if self._read_again:
             self._read_again = False
@@ -231,14 +259,17 @@ class MainScreen(Screen[None]):
                 for engagement_id, row in self._rows.items()
             ]
         )
+        if self._created in self._rows:
+            self.query_one("#engagements", Table).select(self._created)
+            self._created = None
         self._update_detail()
 
     def _busy(self, engagement_id: str) -> str | None:
         """What is being done with that engagement, such as `stopping…`."""
-        action = self._actions.get(engagement_id)
-        if action is None:
-            return None
-        return action.name + "…"
+        for action in self._actions:
+            if action.engagement_id == engagement_id:
+                return action.name + "…"
+        return None
 
     def _show_error(self, message: str, exit_code: int | None = None) -> None:
         """With `exit_code`, closing the dialog closes the TUI too."""
@@ -292,6 +323,8 @@ class MainScreen(Screen[None]):
 
     @on(Measured)
     def _measured(self, event: Measured) -> None:
+        if self._closing_down():
+            return
         # By now another one may be selected.
         if event.row == self._detailed:
             self.query_one(Detail).show_usage(event.workspace)
@@ -301,7 +334,7 @@ class MainScreen(Screen[None]):
     def _target(self, action: str) -> str | None:
         """The selected engagement, if that action can be used on it now."""
         row = self._selected()
-        if row is None or row.status.id in self._actions:
+        if row is None or self._busy(row.status.id) is not None:
             return None
         if all(action != allowed for _, _, allowed in ACTIONS[row.status.state]):
             return None
@@ -310,23 +343,67 @@ class MainScreen(Screen[None]):
     def action_start(self) -> None:
         engagement_id = self._target("start")
         if engagement_id is not None:
-            self._begin(
-                _Action(
-                    engagement_id, "starting", "running", "was already running", engagements.start
-                )
-            )
+            report = self._change_reporter("running", "was already running")
+            self._begin(_Action(engagement_id, "starting", engagements.start, report))
 
     def action_stop(self) -> None:
         engagement_id = self._target("stop")
         if engagement_id is not None:
-            self._begin(
-                _Action(
-                    engagement_id, "stopping", "stopped", "was already stopped", engagements.stop
-                )
+            report = self._change_reporter("stopped", "was already stopped")
+            self._begin(_Action(engagement_id, "stopping", engagements.stop, report))
+
+    def action_new(self) -> None:
+        # With what was read last: reading it now would leave time to type on this screen.
+        if not self._ready:
+            return
+        if self._images:
+            screen = NewScreen(self._images, self._workspaces_dir, _now(), self._create)
+            self.app.push_screen(screen, self._new_closed)
+        elif self.is_building():
+            message = "There are no images yet. Wait for the build to end."
+            self.app.push_screen(NoticeScreen("New engagement", message))
+        else:
+            self.app.push_screen(
+                ConfirmScreen(
+                    "New engagement",
+                    "There are no images, and an engagement needs one.",
+                    "Build an image",
+                    "Cancel",
+                ),
+                self._no_images_closed,
             )
 
+    def _no_images_closed(self, build: bool | None) -> None:
+        if build:
+            self.action_build()
+
+    def _create(self, dialog: NewScreen, engagement_id: str, image: Image, text: str) -> None:
+        def operation(engagement_id: str) -> ActionResult:
+            engagements.create(engagement_id, image, text)
+            return ActionResult(changed=True)
+
+        def report(action: _Action) -> None:
+            if action.error is not None:
+                # If the ID was taken, the engagement that has it is not being created.
+                self._actions.remove(action)
+                self._show_engagements()
+                dialog.show_problem(str(action.error))
+            else:
+                dialog.dismiss(engagement_id)
+
+        self._begin(_Action(engagement_id, "creating", operation, report))
+
+    def _new_closed(self, engagement_id: str | None) -> None:
+        if engagement_id is not None:
+            self._created = engagement_id
+            self.remove_class("-images")
+            self.query_one("#engagements", Table).focus()
+            self.notify("{}: created".format(engagement_id), markup=False)
+        # Even without an ID: it may have been created and then fail to be logged.
+        self._reload_now()
+
     def _begin(self, action: _Action) -> None:
-        self._actions[action.engagement_id] = action
+        self._actions.append(action)
         # Not a Textual worker: on quitting, it cancels those whose thread has not started yet.
         context = copy_context()
         threading.Thread(target=context.run, args=(self._run_action, action)).start()
@@ -343,28 +420,57 @@ class MainScreen(Screen[None]):
             action.ended.set()
         self.post_message(self.Ended(action))
 
+    def _closing_down(self) -> bool:
+        """Whether Textual is already removing the widgets: it still delivers messages meanwhile.
+
+        An action that ends then is left as not reported, and `finish` tells its error.
+        """
+        return not self.app.is_running
+
     @on(Ended)
     def _action_ended(self, event: Ended) -> None:
-        action = event.action
-        action.reported = True
-        if action.error is not None:
-            self._show_error(str(action.error))
+        if self._closing_down():
             return
-        text = action.unchanged
-        if action.result.changed:
-            text = action.done
-        self.notify("{}: {}".format(action.engagement_id, text), markup=False)
-        if action.result.warning is not None:
-            self._warn(action.result.warning)
-        self._reload_now()
+        event.action.reported = True
+        event.action.report(event.action)
 
-    async def finish_actions(self) -> None:
+    def _change_reporter(self, done: str, unchanged: str) -> Callable[[_Action], None]:
+        """For the actions on an engagement of the list. `unchanged` is for when it already was."""
+
+        def report(action: _Action) -> None:
+            if action.error is not None:
+                self._show_error(str(action.error))
+                return
+            text = unchanged
+            if action.result.changed:
+                text = done
+            self.notify("{}: {}".format(action.engagement_id, text), markup=False)
+            if action.result.warning is not None:
+                self._warn(action.result.warning)
+            self._reload_now()
+
+        return report
+
+    async def finish(self) -> None:
         """With the interface already closed, waits for what is under way and says how it ends.
 
         Raises `HdockError` if any action fails.
         """
+        build = self._last_build
+        stopping = build is not None and not build.reported
+        if stopping and not build.ended.is_set():
+            _write("Stopping the build…")
+        try:
+            await self._finish_actions()
+        finally:
+            while stopping and not build.ended.is_set():
+                await asyncio.sleep(0.05)
+        if stopping and build.image is not None:
+            _write("The build had already finished: " + build.image.tag)
+
+    async def _finish_actions(self) -> None:
         errors = []
-        for action in self._actions.values():
+        for action in self._actions:
             if action.reported:
                 continue
             if not action.ended.is_set():
@@ -419,6 +525,83 @@ class MainScreen(Screen[None]):
     def _warn(self, message: str) -> None:
         self.notify(message, severity="warning", markup=False)
 
+    # Build ------------------------------------------------------------------
+
+    def is_building(self) -> bool:
+        return self._last_build is not None and not self._last_build.ended.is_set()
+
+    def stop_build(self) -> None:
+        """Asks it to stop, without waiting for it."""
+        if self._last_build is not None:
+            self._last_build.cancel()
+
+    def action_build(self) -> None:
+        if self.is_building():
+            self._unfold(True)
+        else:
+            # Not in a thread: it only looks at the names of the files in hdock's own package.
+            self.app.push_screen(BuildScreen(tools.available_modes()), self._modes_chosen)
+
+    def _modes_chosen(self, modes: list[str] | None) -> None:
+        if modes is None:
+            return
+        self._last_build = Build(modes)
+        self._last_build.start()
+        self.query_one(BuildPanel).clear()
+        self.add_class("-has-build")
+        self._unfold(True)
+
+    def action_cancel_build(self) -> None:
+        build = self._last_build
+        if not self.is_building() or build.cancelled:
+            return
+
+        def answered(accepted: bool | None) -> None:
+            if accepted:
+                build.cancel()
+                self._show_build()
+
+        self.app.push_screen(
+            ConfirmScreen(
+                "Cancel the build",
+                "What it has done so far is lost.",
+                "Cancel the build",
+                "Keep building",
+                danger=True,
+            ),
+            answered,
+        )
+
+    def action_toggle_output(self) -> None:
+        if self._last_build is not None:
+            self._unfold(not self.has_class("-output"))
+
+    def _unfold(self, unfolded: bool) -> None:
+        self.set_class(unfolded, "-output")
+        focused = self.focused
+        # The panel with the focus may be the one that disappears.
+        if focused is not None and focused.id in ("images", "output"):
+            self.remove_class("-images")
+            self.query_one("#engagements", Table).focus()
+        self._show_build()
+
+    def _show_build(self) -> None:
+        """The build does not call the screen: this looks at it from time to time."""
+        build = self._last_build
+        if build is None or self._closing_down():
+            return
+        ended = build.ended.is_set() and not build.reported
+        if ended and build.error is not None:
+            # So that the cause is in sight.
+            self.add_class("-output")
+        self.query_one(BuildPanel).show(build)
+        if not ended:
+            return
+        build.reported = True
+        if build.image is not None:
+            self.notify("{}: built".format(build.image.tag), markup=False)
+            self._reload_now()
+
     # Keys -------------------------------------------------------------------
 
     def action_toggle_images(self) -> None:
@@ -445,17 +628,13 @@ def _engagement_cells(status: EngagementStatus, busy: str | None) -> tuple[tuple
 
 
 def _image_cells(image: Image, now: datetime) -> tuple[tuple[str, str], ...]:
-    built_at = image.built_at.astimezone(now.tzinfo)
-    built = ago(now - built_at)
-    if built_at.date() == now.date():
-        built = "today " + built_at.strftime("%H:%M")
     style = "$muted"
     if images.is_outdated(image):
         style = "$warning"
     return (
         (image.tag, ""),
         (modes_text(image.modes), "$muted"),
-        (built, style),
+        (built_text(image, now), style),
         (image_size(image), "$muted"),
     )
 

@@ -1,5 +1,7 @@
 """The pieces of the main screen: tables, detail and key hints."""
 
+from datetime import datetime
+
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -8,6 +10,7 @@ from textual.content import Content
 from textual.widgets import DataTable, Label, Static
 
 from hdock.core.engagements import EngagementStatus, State
+from hdock.core.images import Image
 from hdock.core.workspaces import Workspace
 from hdock.text import DATE_FORMAT, ago, file_size
 
@@ -50,6 +53,13 @@ def created_text(status: EngagementStatus) -> str:
     return status.created_at.strftime(DATE_FORMAT)
 
 
+def built_text(image: Image, now: datetime) -> str:
+    built_at = image.built_at.astimezone(now.tzinfo)
+    if built_at.date() == now.date():
+        return "today " + built_at.strftime("%H:%M")
+    return ago(now - built_at)
+
+
 class Table(DataTable):
     """A table with a row cursor."""
 
@@ -87,6 +97,9 @@ class Table(DataTable):
                 if key == selected:
                     position = index
             self.move_cursor(row=max(0, min(position, len(rows) - 1)))
+
+    def select(self, key: str) -> None:
+        self.move_cursor(row=self.get_row_index(key))
 
     def _cell(self, text: str, style: str) -> Text:
         """Cells take Rich text, which does not know the theme's variables."""

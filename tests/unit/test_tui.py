@@ -1,10 +1,12 @@
 """The TUI with a simulated `core`: what is shown and when it is read again."""
 
 import asyncio
+import queue
 import re
 import signal
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -14,14 +16,16 @@ import pytest
 from textual.widgets import DataTable
 
 import hdock.tui
-from hdock.core import engagements, images, workspaces
+from hdock.constants import STEP_MARKER
+from hdock.core import engagements, images, tools, workspaces
 from hdock.core.engagements import ActionResult, Engagement, EngagementStatus, ForeignDir, State
-from hdock.core.errors import HdockError, HostError, PodmanError
+from hdock.core.errors import HdockError, HostError, JournalError, PodmanError
 from hdock.core.images import Image
 from hdock.core.workspaces import Workspace
 from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
-from hdock.tui.dialogs import ErrorScreen
+from hdock.tui.build import STEPS
+from hdock.tui.dialogs import BuildScreen, ErrorScreen, NewScreen
 
 WIDE = (120, 34)
 NARROW = (80, 24)
@@ -80,6 +84,13 @@ class FakeCore:
     def stop(self, engagement_id):
         return self._act("stop", engagement_id, State.STOPPED)
 
+    def create(self, engagement_id, image, description):
+        self.calls.append(("create", engagement_id, image.tag, description))
+        if self.action_error is not None:
+            raise self.action_error
+        self.statuses.append(engagement(engagement_id, description=description))
+        self.statuses.sort(key=lambda status: status.id)
+
     def open_shell(self, engagement_id, terminal, color_support, on_start):
         self.calls.append(("shell", engagement_id, terminal, color_support))
         running = self.shell()
@@ -116,7 +127,7 @@ def core(monkeypatch):
     monkeypatch.setattr(engagements, "foreign_dirs", lambda: list(fake.foreign))
     monkeypatch.setattr(images, "list_all", lambda: list(fake.images))
     monkeypatch.setattr(workspaces, "describe", lambda status: fake.describe(status))
-    for name in ("start", "stop", "open_shell"):
+    for name in ("create", "start", "stop", "open_shell"):
         monkeypatch.setattr(engagements, name, getattr(fake, name))
     # Without a terminal, Textual cannot lend it.
     monkeypatch.setattr(HdockApp, "suspend", lambda self: _suspended())
@@ -125,6 +136,53 @@ def core(monkeypatch):
     # The tests refresh by hand.
     monkeypatch.setattr(main_screen, "REFRESH_SECONDS", 3600)
     return fake
+
+
+class FakeBuilder:
+    """In place of `images.build`: it goes on as the test says, and stops as `core` does."""
+
+    def __init__(self, core):
+        self._core = core
+        self._orders = queue.Queue()
+        self.modes = []
+        # Whether the callback stopped it.
+        self.stopped = False
+
+    def step(self, name):
+        self._orders.put(("step", name))
+
+    def line(self, text):
+        self._orders.put(("line", text))
+
+    def end(self, error=None):
+        self._orders.put(("end", error))
+
+    def build(self, modes, on_line, base_digest=None, use_cache=False, on_step=None):
+        assert not use_cache
+        self.modes.append(modes)
+        while True:
+            order, value = self._orders.get(timeout=20)
+            if order == "end":
+                if value is not None:
+                    raise value
+                image = built("light-2026.12.24", "2026-12-24T16:40:00+01:00")
+                self._core.images = [image, *self._core.images]
+                return image
+            try:
+                {"step": on_step, "line": on_line}[order](value)
+            except Exception:
+                self.stopped = True
+                raise
+
+
+@pytest.fixture
+def builder(core, monkeypatch):
+    fake = FakeBuilder(core)
+    monkeypatch.setattr(images, "build", fake.build)
+    monkeypatch.setattr(main_screen, "BUILD_REFRESH_SECONDS", 0.05)
+    yield fake
+    # So that no thread is left waiting.
+    fake.end()
 
 
 class Terminal:
@@ -137,7 +195,7 @@ class Terminal:
     async def settle(self):
         # Reading the data may start a measurement.
         for _ in range(2):
-            await self.until(lambda: all(item.reported for item in self.main._actions.values()))
+            await self.until(lambda: all(item.reported for item in self.main._actions))
             await self.app.workers.wait_for_complete()
             await self.pilot.pause()
 
@@ -145,11 +203,19 @@ class Terminal:
         await self.pilot.press(*keys)
         await self.settle()
 
+    async def type(self, text):
+        """At once: long texts take several seconds key by key."""
+        self.app.focused.insert_text_at_cursor(text)
+        await self.settle()
+
     async def until(self, condition):
         """Waits without `settle`, for when there is a thread that does not end yet."""
         async with asyncio.timeout(10):
             while not condition():
                 await self.pilot.pause(0.01)
+
+    async def shows(self, text):
+        await self.until(lambda: text in self.text)
 
     async def refresh(self):
         self.main.reload()
@@ -949,3 +1015,629 @@ def test_tui_can_be_closed_at_any_moment(core):
         app.run(headless=True, size=WIDE, auto_pilot=quit_after)
         assert app.return_code == 0, turns
         assert core.calls == [("stop", "lab-demo")], turns
+
+
+def test_tui_can_be_closed_while_creating(core):
+    """Closing the TUI during a creation, even one that fails, waits for it and tells the error.
+
+    Case: the ID was taken, but the TUI closes without saying that nothing was created.
+    Affects: tui.app, tui.main_screen, tui.dialogs.NewScreen
+    How: a creation that fails and, after a growing number of turns of the event loop, the
+        exit. If the dialog had time to show the error, it is not repeated.
+    """
+    for turns in (0, 1, 2, 3, 5, 8, 13, 21, 34):
+        core.calls.clear()
+        core.action_error = HdockError("It already exists")
+
+        async def quit_after(pilot, turns=turns):
+            terminal = Terminal(pilot.app, pilot)
+            await terminal.settle()
+            await terminal.press("n")
+            await terminal.type("new-lab")
+            pilot.app.screen._submit()
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            pilot.app.exit()
+
+        app = HdockApp()
+        told = False
+        try:
+            app.run(headless=True, size=WIDE, auto_pilot=quit_after)
+        except HdockError as error:
+            told = str(error) == "It already exists"
+        assert app.return_code == 0, turns
+        assert told or app._main._actions == [] or app._main._actions[0].reported, turns
+        assert [call[0] for call in core.calls] == ["create"], turns
+
+
+@pytest.mark.parametrize("error", [None, HdockError("It already exists")])
+def test_creation_that_ends_while_closing(core, monkeypatch, error):
+    """A creation that ends while Textual is closing does not touch the widgets, already removed.
+
+    Case: Ctrl+Q while creating ends with a Python error, or hides that nothing was created.
+    Affects: tui.main_screen, tui.app
+    How: a real terminal takes a while to close, and the test driver does not: it is made to
+        wait, and the creation ends in that time.
+    """
+    core.action_error = error
+    create = core.create
+    app = HdockApp()
+    ended = []
+
+    def create_while_closing(*values):
+        limit = time.monotonic() + 10
+        while app.is_running and time.monotonic() < limit:
+            time.sleep(0.001)
+        ended.append(not app.is_running)
+        create(*values)
+
+    async def slow_removal(*values):
+        await remove(*values)
+        await asyncio.sleep(0.1)
+
+    remove = app._prune
+    monkeypatch.setattr(app, "_prune", slow_removal)
+    monkeypatch.setattr(engagements, "create", create_while_closing)
+
+    async def quit_at_once(pilot):
+        terminal = Terminal(app, pilot)
+        await terminal.settle()
+        await terminal.press("n")
+        await terminal.type("new-lab")
+        app.screen._submit()
+        app.exit()
+
+    if error is None:
+        app.run(headless=True, size=WIDE, auto_pilot=quit_at_once)
+    else:
+        with pytest.raises(HdockError, match="It already exists"):
+            app.run(headless=True, size=WIDE, auto_pilot=quit_at_once)
+    assert app.return_code == 0
+    assert ended == [True]
+
+
+def test_new_engagement_is_created_and_selected(core):
+    """What is typed reaches `core`, and the new engagement ends up selected.
+
+    Case: after creating it, Enter opens the shell of the one that was selected before.
+    Affects: tui.dialogs.NewScreen, tui.main_screen
+    How: an ID with the keys of the main screen, a description and Enter; the new one is not
+        the first of the list, and the images were being shown at 80x24.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("i", "n", *"lab-qxs", "tab", *"SMB x")
+        assert "~/.local/share/hdock/workspaces/lab-qxs" in terminal.text
+        await terminal.press("enter")
+        assert core.calls == [("create", "lab-qxs", "hdock:new", "SMB x")]
+        assert terminal.app.screen is terminal.main
+        assert "lab-qxs: created" in terminal.text
+        assert terminal.selected == "lab-qxs"
+        await terminal.press("enter")
+        assert core.calls[-1][:2] == ("shell", "lab-qxs")
+
+    use(scenario, NARROW)
+
+
+@pytest.mark.parametrize("engagement_id", ["", "ab", "Lab", "lab-", "a" * 41])
+def test_invalid_id_cannot_be_created(core, engagement_id):
+    """With an invalid ID neither Enter nor the button do anything.
+
+    Case: the user finds out that the ID is not valid after filling in everything.
+    Affects: tui.dialogs.NewScreen
+    How: several invalid IDs and Enter, and then one that is valid.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("n")
+        await terminal.type(engagement_id)
+        await terminal.press("enter")
+        dialog = terminal.app.screen
+        assert dialog.query_one("#create").disabled
+        assert dialog.query_one("#rule").has_class("-invalid") == bool(engagement_id)
+        assert core.calls == []
+        dialog.query_one("#id").clear()
+        await terminal.type("lab")
+        assert not dialog.query_one("#create").disabled
+        assert not dialog.query_one("#rule").has_class("-invalid")
+
+    use(scenario)
+
+
+def test_image_can_be_chosen(core):
+    """The newest image is marked, the old ones carry a warning, and any can be chosen.
+
+    Case: the engagement is created with an image that is not the one marked.
+    Affects: tui.dialogs.NewScreen
+    How: two images, one of them ten days old, which is chosen with the keyboard.
+    """
+    core.images.append(built("old", "2026-12-14T10:00:00+01:00"))
+
+    async def scenario(terminal):
+        await terminal.press("n", *"lab-smb", "tab", "tab")
+        assert re.search(r"●\W+hdock:new +today 09:48 ", terminal.text)
+        assert re.search(r"○\W+hdock:old", terminal.text)
+        assert "10 days ago, rebuild it" in terminal.text
+        assert terminal.text.count("rebuild it") == 1
+        await terminal.press("down", "enter", "tab", "enter")
+        assert core.calls == [("create", "lab-smb", "hdock:old", "")]
+
+    use(scenario)
+
+
+def test_arrows_move_between_the_fields(core):
+    """The whole dialog can be used with the arrows, without the mouse or Tab.
+
+    Case: the arrows go round the image list and never leave it, or change the image on the way.
+    Affects: tui.dialogs.NewScreen
+    How: down from the ID to the last button and back up, with two images; then the second one
+        is chosen on the way to Create.
+    """
+    core.images.append(built("old", "2026-12-14T10:00:00+01:00"))
+
+    async def scenario(terminal):
+        def place():
+            focused = terminal.app.focused
+            if focused.id is not None:
+                return focused.id
+            return focused.query_one(".-selected").label.plain.split()[0]
+
+        await terminal.press("n", *"lab-smb")
+        way = ["id", "text", "hdock:new", "hdock:old", "create", "cancel"]
+        for expected in way[1:]:
+            await terminal.press("down")
+            assert place() == expected
+        assert terminal.app.screen.query_one("RadioSet").pressed_index == 0
+        await terminal.press("left")
+        assert place() == "create"
+        await terminal.press("right")
+        assert place() == "cancel"
+        for expected in reversed(way[:-1]):
+            await terminal.press("up")
+            assert place() == expected
+        await terminal.press("down", "down", "down", "space", "down", "enter")
+        assert core.calls == [("create", "lab-smb", "hdock:old", "")]
+
+    use(scenario)
+
+
+def test_failed_creation_keeps_what_was_typed(core):
+    """The error is shown inside the dialog, and it can be corrected and tried again.
+
+    Case: the ID already exists and the description has to be typed again.
+    Affects: tui.dialogs.NewScreen, tui.main_screen
+    How: a creation that fails, a digit added to the ID and another attempt that works. The
+        engagement that already had the ID must not look as if it were being created.
+    """
+    core.action_error = HdockError("The workspace [b]lab-web[/] already exists.")
+
+    async def scenario(terminal):
+        await terminal.press("n", *"lab-web", "tab", *"SMB", "enter")
+        assert "The workspace [b]lab-web[/] already exists." in terminal.text
+        assert "creating…" not in terminal.text
+        core.action_error = None
+        await terminal.press("2")
+        assert "already exists" not in terminal.text
+        await terminal.press("enter")
+        assert core.calls[-1] == ("create", "lab-web2", "hdock:new", "SMB")
+        assert terminal.selected == "lab-web2"
+
+    use(scenario)
+
+
+def test_creation_without_a_record_is_shown(core, monkeypatch):
+    """If it is created but not logged, closing the dialog shows it in the list.
+
+    Case: the dialog says that it failed, and the engagement exists without the user knowing.
+    Affects: tui.main_screen
+    How: a creation that adds the engagement and then fails to log it; the dialog is cancelled.
+    """
+
+    async def scenario(terminal):
+        create = core.create
+
+        def unlogged(*values):
+            create(*values)
+            raise JournalError("The action create was done, but it was not logged.")
+
+        monkeypatch.setattr(engagements, "create", unlogged)
+        await terminal.press("n", *"new-lab", "enter")
+        assert "it was not logged" in terminal.text
+        await terminal.press("escape")
+        assert "new-lab" in terminal.text
+
+    use(scenario)
+
+
+def test_dialog_stays_while_creating(core, monkeypatch):
+    """While it is being created, the dialog says so and cannot be closed or repeated.
+
+    Case: a second Enter tries to create it twice, and the error hides that it was created.
+    Affects: tui.dialogs.NewScreen
+    How: a creation that does not end until Enter and Esc have been pressed.
+    """
+    release = threading.Event()
+    create = core.create
+
+    def slow(*values):
+        release.wait(10)
+        create(*values)
+
+    monkeypatch.setattr(engagements, "create", slow)
+
+    async def scenario(terminal):
+        await terminal.press("n", *"new-lab")
+        await terminal.pilot.press("enter")
+        await terminal.pilot.pause()
+        assert "Creating…" in terminal.text
+        await terminal.pilot.press("enter", "escape")
+        assert isinstance(terminal.app.screen, NewScreen)
+        release.set()
+        await terminal.settle()
+        assert terminal.app.screen is terminal.main
+        assert [call[0] for call in core.calls] == ["create"]
+
+    try:
+        use(scenario)
+    finally:
+        release.set()
+
+
+def test_dialog_can_be_cancelled(core):
+    """Esc and Cancel close the dialog without creating anything.
+
+    Case: Esc with a valid ID creates the engagement.
+    Affects: tui.dialogs.NewScreen
+    How: a valid ID and each way of cancelling.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("n", *"new-lab", "escape")
+        assert terminal.app.screen is terminal.main
+        await terminal.press("n", *"new-lab")
+        await terminal.pilot.click("#cancel")
+        await terminal.settle()
+        assert terminal.app.screen is terminal.main
+        assert core.calls == []
+
+    use(scenario)
+
+
+def test_creation_needs_an_image(core, builder):
+    """Without images, the dialog offers to build one, or says that one is on its way.
+
+    Case: the dialog opens with an empty list, and creating fails with a Python error.
+    Affects: tui.main_screen, tui.dialogs.ConfirmScreen, tui.dialogs.NoticeScreen
+    How: `n` without images, building from there, and `n` again during the build.
+    """
+    core.images = []
+
+    async def scenario(terminal):
+        await terminal.press("n")
+        assert "There are no images, and an engagement needs one." in terminal.text
+        await terminal.press("escape")
+        assert terminal.app.screen is terminal.main
+        await terminal.press("n", "enter")
+        assert isinstance(terminal.app.screen, BuildScreen)
+        await terminal.press("enter")
+        await terminal.press("n")
+        assert "Wait for the build to end." in terminal.text
+        await terminal.press("enter")
+        assert terminal.app.screen is terminal.main
+
+    use(scenario)
+
+
+def test_creation_dialog_fits_the_smallest_terminal(core):
+    """With many images, a long ID and a long error, the buttons are still on the screen.
+
+    Case: after a month of builds, the button to create is below the end of the screen.
+    Affects: tui.dialogs.NewScreen, hdock.tcss
+    How: twenty images, an ID of 40 characters and an error of ten lines, at 80x24.
+    """
+    core.images = [built("image-{}".format(n), "2026-12-24T09:48:00+01:00") for n in range(20)]
+    core.action_error = HdockError("\n".join(["reason"] * 10))
+
+    async def scenario(terminal):
+        await terminal.press("n")
+        await terminal.type("a" * 40)
+        await terminal.press("enter")
+        assert "reason" in terminal.text
+        assert re.search(r"Create +Cancel", terminal.text)
+        assert "─ New engagement" in terminal.text
+        assert terminal.text.splitlines()[-1].startswith("╰")
+
+    use(scenario, NARROW)
+
+
+def test_steps_are_the_ones_of_the_containerfile():
+    """The steps shown as pending are the ones that the build announces, in the same order.
+
+    Case: a step is added to the Containerfile and the panel says "step 6 of 5".
+    Affects: tui.build.STEPS, resources/images/Containerfile
+    How: the lines that `core` recognizes as steps, plus the download, which `core` announces.
+    """
+    file = Path(hdock.tui.__file__).parents[1] / "resources" / "images" / "Containerfile"
+    # Without the comment that explains them.
+    lines = [line for line in file.read_text(encoding="utf-8").splitlines() if line[:1] != "#"]
+    found = re.findall('echo "{}(.+?)"'.format(STEP_MARKER), "\n".join(lines))
+    assert ("Downloading Kali", *found) == STEPS
+
+
+def test_build_is_followed_until_the_image_is_listed(core, builder):
+    """The panel shows each step and the output, and at the end the image is in the list.
+
+    Case: the build ends and nothing says so, or the new image cannot be used until a refresh.
+    Affects: tui.build, tui.main_screen, tui.dialogs.BuildScreen
+    How: a build with two steps and lines with color and with markup; `b` during it must not
+        start another one; and then `n`, which must offer the new image.
+    """
+
+    async def scenario(terminal):
+        assert "Building" not in terminal.text
+        await terminal.press("b", "enter")
+        assert builder.modes == [["light"]]
+        builder.step(STEPS[0])
+        builder.step(STEPS[1])
+        builder.line("\x1b[31mUnpacking\x1b[0m [bold]nmap[/]")
+        await terminal.shows("Unpacking [bold]nmap[/]")
+        assert re.search(r"─ Building light, \d+s, step 2 of 5 ─", terminal.text)
+        assert re.search(r"done +Downloading Kali +\d+s", terminal.text)
+        assert re.search(r"now +Installing packages +\d+s", terminal.text)
+        assert "Configuring the shell" in terminal.text
+        await terminal.press("l")
+        assert "Now Installing packages" in terminal.text
+        assert "Unpacking" not in terminal.text
+        await terminal.press("b")
+        assert "Unpacking" in terminal.text
+        assert builder.modes == [["light"]]
+        builder.end()
+        await terminal.shows("hdock:light-2026.12.24: built")
+        await terminal.settle()
+        assert "Built hdock:light-2026.12.24 in" in terminal.text
+        assert "Cancel the build" not in terminal.text
+        await terminal.press("l")
+        assert "─ Last build" in terminal.text
+        assert "Done hdock:light-2026.12.24 in" in terminal.text
+        assert re.search(r"hdock:light-2026.12.24 +light +today 16:40", terminal.text)
+        await terminal.press("n")
+        assert re.search(r"●\W+hdock:light-2026.12.24 ", terminal.text)
+
+    use(scenario)
+
+
+def test_unknown_step_is_shown(core, builder):
+    """A step that the TUI does not know is one more, and its name is not markup.
+
+    Case: a program of the build writes a line like the ones of the steps and closes the TUI.
+    Affects: tui.build
+    How: a step with markup in its name.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter")
+        builder.step(STEPS[0])
+        builder.step("[red]Other[/b]")
+        await terminal.shows("step 2 of 6")
+        assert "[red]Other[/b]" in terminal.text
+
+    use(scenario)
+
+
+def test_build_goes_on_during_a_shell(core, builder):
+    """The build does not wait for the screen, which is blocked while a shell is open.
+
+    Case: a shell is open for an hour, and on closing it the build is where it was.
+    Affects: tui.build.Build, tui.main_screen
+    How: the simulated shell blocks the main thread until the build has ended, with more output
+        than is shown at once.
+    """
+
+    def shell():
+        builder.step(STEPS[0])
+        for number in range(1300):
+            builder.line("line {}".format(number))
+        builder.end()
+        # On the main thread, which here belongs to the shell.
+        return build.ended.wait(10)
+
+    async def scenario(terminal):
+        nonlocal build
+        core.shell = shell
+        await terminal.press("b", "enter")
+        build = terminal.main._last_build
+        await terminal.press("enter")
+        assert core.calls[-1][0] == "shell"
+        await terminal.shows("Built hdock:light-2026.12.24")
+        # The notification covers the very last one.
+        await terminal.shows("line 1298")
+        assert "cut off" not in terminal.text
+
+    build = None
+    use(scenario)
+
+
+def test_failed_build_shows_its_cause(core, builder):
+    """If the build fails, its output unfolds with the whole error, and the TUI goes on.
+
+    Case: the panel says that it failed, and the cause is hidden or cut at the edge.
+    Affects: tui.build, tui.main_screen
+    How: a failure with the output folded, with a long line in the error, at 80x24; and then
+        another build, which must not show anything of the first one.
+    """
+    reason = "The following packages have unmet dependencies: " + "nmap " * 12 + "END"
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter", "l")
+        builder.step(STEPS[0])
+        builder.line("E: broken")
+        builder.end(PodmanError("podman build failed.\n" + reason))
+        await terminal.shows("END")
+        assert re.search(r"─ Failed after \d+s ─", terminal.text)
+        assert "E: broken" in terminal.text
+        assert "podman build failed." in terminal.text
+        await terminal.press("l")
+        assert re.search(r"Failed after \d+s: podman build failed\.", terminal.text)
+        assert "Cancel" not in terminal.text
+        await terminal.press("b", "enter")
+        builder.line("second")
+        await terminal.shows("second")
+        assert "E: broken" not in terminal.text
+        assert builder.modes == [["light"]] * 2
+
+    use(scenario, NARROW)
+
+
+def test_build_can_be_cancelled(core, builder):
+    """`c` asks first, and the build stops at its next line, without an error or an image.
+
+    Case: `c` by mistake loses several minutes, or the panel says that it was cancelled while
+        Podman goes on.
+    Affects: tui.main_screen, tui.build, tui.dialogs.ConfirmScreen
+    How: `c` with Esc and with Enter, which must not cancel; then it is accepted, and the build
+        writes its next line later.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("c")
+        assert terminal.app.screen is terminal.main
+        await terminal.press("b", "enter")
+        builder.step(STEPS[0])
+        await terminal.press("c", "escape")
+        await terminal.press("c", "enter")
+        builder.line("still going")
+        await terminal.shows("still going")
+        await terminal.press("c", "left", "enter")
+        assert "Cancelling the build of light" in terminal.text
+        assert "c Cancel" not in terminal.text
+        await terminal.press("c")
+        assert terminal.app.screen is terminal.main
+        assert not builder.stopped
+        builder.line("one more")
+        await terminal.shows("Cancelled after")
+        assert builder.stopped
+        assert re.search(r"stop +Downloading Kali", terminal.text)
+        assert terminal.app.screen is terminal.main
+        assert [image.tag for image in core.images] == ["hdock:new"]
+        await terminal.press("b")
+        assert isinstance(terminal.app.screen, BuildScreen)
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_quitting_cancels_the_build(core, builder, capsys, late):
+    """Quitting asks if a build is under way, and then waits for it to stop.
+
+    Case: Podman goes on after closing hdock, or an image appears without anything saying so.
+    Affects: tui.app, tui.main_screen.MainScreen.finish
+    How: `q` and Ctrl+Q with every way of staying, and then quitting. The build stops 0.3
+        seconds later or, if it is too late to cancel it, ends with an image.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter")
+        builder.step(STEPS[0])
+        for key in ("q", "ctrl+q"):
+            for answer in ("escape", "enter"):
+                await terminal.press(key)
+                assert "A build is running. Quitting cancels it." in terminal.text
+                # A second one does not open another question.
+                await terminal.press("ctrl+q")
+                await terminal.press(answer)
+                assert terminal.app.screen is terminal.main
+        await terminal.pilot.press("q", "left")
+        threading.Thread(target=end_later, args=(app._main._last_build,)).start()
+        await terminal.pilot.press("enter")
+
+    def end_later(build):
+        while not build.cancelled:
+            time.sleep(0.01)
+        time.sleep(0.3)
+        if late:
+            builder.end()
+        else:
+            builder.line("more")
+
+    async def pilot_scenario(pilot):
+        terminal = Terminal(app, pilot)
+        await terminal.settle()
+        await scenario(terminal)
+
+    app = HdockApp()
+    app.run(headless=True, size=WIDE, auto_pilot=pilot_scenario)
+    assert app.return_code == 0
+    assert app._main._last_build.ended.is_set()
+    assert builder.stopped == (not late)
+    shown = capsys.readouterr().err
+    assert "Stopping the build…" in shown
+    assert ("already finished: hdock:light-2026.12.24" in shown) == late
+
+
+def test_quitting_after_a_build_does_not_ask(core, builder):
+    """With the build ended, `q` closes at once.
+
+    Case: the question appears for a build that ended an hour ago.
+    Affects: tui.app
+    How: a whole build and `q`.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter")
+        builder.end()
+        await terminal.shows("Built hdock")
+        await terminal.pilot.press("q")
+
+    assert use(scenario).return_code == 0
+
+
+def test_modes_are_chosen_before_building(core, builder, monkeypatch):
+    """With several modes none is marked, and it can only be built with at least one.
+
+    Case: it builds a mode that nobody asked for, or an empty list reaches `core`.
+    Affects: tui.dialogs.BuildScreen
+    How: three modes, of which two are marked with the arrows and the space bar.
+    """
+    monkeypatch.setattr(tools, "available_modes", lambda: ["ad", "light", "web"])
+
+    async def scenario(terminal):
+        await terminal.press("b")
+        dialog = terminal.app.screen
+        assert dialog.query_one("#start").disabled
+        await terminal.press("space")
+        assert not dialog.query_one("#start").disabled
+        await terminal.press("space")
+        assert dialog.query_one("#start").disabled
+        await terminal.press("space", "down", "down", "space", "down", "enter")
+        assert builder.modes == [["ad", "web"]]
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("size", [WIDE, (153, 34), (120, 26), NARROW])
+def test_build_panel_fits_the_terminal(core, builder, size):
+    """In every size, the build shows how to fold it and how to cancel it, and nothing is cut.
+
+    Case: in a short terminal the keys are below the edge, and the build cannot be cancelled.
+    Affects: tui.build.BuildPanel, hdock.tcss
+    How: a build under way, unfolded and folded, with the focus on what gets hidden.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter")
+        builder.step(STEPS[0])
+        builder.line("Unpacking nmap")
+        await terminal.shows("Unpacking nmap")
+        assert "step 1 of 5" in terminal.text
+        assert "l Hide output" in terminal.text
+        assert "c Cancel" in terminal.text
+        assert "lab-demo" in terminal.text
+        assert terminal.text.splitlines()[-1].rstrip().endswith("q Quit")
+        terminal.main.query_one("#output").focus()
+        await terminal.press("l")
+        assert terminal.app.focused.id == "engagements"
+        assert "Now Downloading Kali" in terminal.text
+        assert "l Show output   c Cancel" in terminal.text
+        assert terminal.text.splitlines()[-1].rstrip().endswith("q Quit")
+
+    use(scenario, size)

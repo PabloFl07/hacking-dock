@@ -2,6 +2,7 @@
 
 import asyncio
 
+from hdock.core import engagements
 from hdock.tui.app import HdockApp
 
 
@@ -37,3 +38,39 @@ def test_tui_shows_what_the_cli_created(cli, podman, lab):
     ):
         assert expected in text
     assert set(podman.commands()) == {"ps", "images"}
+
+
+def test_engagement_created_from_the_tui(cli, podman, lab, workspaces):
+    """An engagement created in the TUI is the same as one created with the CLI.
+
+    Case: the TUI passes the image or the description wrong, or hides why it failed.
+    Affects: tui.main_screen, tui.dialogs, core.engagements.create
+    How: an ID that already exists, whose error comes from `core`, and then a free one.
+    """
+
+    async def run():
+        app = HdockApp()
+        async with app.run_test(size=(120, 34)) as pilot:
+
+            async def settle():
+                for _ in range(2):
+                    while not all(action.reported for action in app._main._actions):
+                        await pilot.pause(0.01)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+
+            await settle()
+            await pilot.press("n", *"lab-one", "tab", *"SMB", "enter")
+            await settle()
+            strips = app.screen._compositor.render_strips()
+            text = "\n".join("".join(segment.text for segment in strip) for strip in strips)
+            assert "already exists. Use another identifier" in text
+            await pilot.press("2", "enter")
+            await settle()
+            return app._main.query_one("#engagements").selected
+
+    assert asyncio.run(run()) == "lab-one2"
+    created = engagements.get_status("lab-one2").engagement
+    assert created.description == "SMB"
+    assert created.image_tag == "hdock:light-2026.12.22"
+    assert podman.container("lab-one2")["State"] == "created"

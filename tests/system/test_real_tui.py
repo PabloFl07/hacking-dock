@@ -2,10 +2,11 @@
 
 import fcntl
 import struct
+import subprocess
 import termios
 
 import pytest
-from real_podman import Shell, read_actions, wait_until
+from real_podman import IMAGE_LABEL, Shell, podman, read_actions, wait_until
 
 pytestmark = [pytest.mark.podman, pytest.mark.usefixtures("light_image")]
 
@@ -70,3 +71,73 @@ def test_quitting_does_not_leave_an_action_halfway(tui):
     assert tui.wait() == 0
     assert "Finishing: starting lab-one" in tui.text
     assert read_actions(tui.workspace) == ["create", "start"]
+
+
+def builds_under_way():
+    """Podman processes that are building a test image."""
+    listed = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True)
+    return [
+        line
+        for line in listed.stdout.splitlines()
+        if "podman build" in line and IMAGE_LABEL in line
+    ]
+
+
+def working_containers():
+    """The ones that `podman build` creates, which are not in the normal list."""
+    listed = podman("ps", "--all", "--external", "--format", "{{.ID}} {{.Names}}").stdout
+    return {line.split()[0] for line in listed.splitlines() if "-working-container" in line}
+
+
+def remove_working_containers(before):
+    """Only the new ones: the user may have others."""
+
+    def remove():
+        for container in working_containers() - before:
+            podman("rm", "--force", container)
+
+    return remove
+
+
+def start_build(tui):
+    tui.expect("Start and open a shell")
+    tui.send("b")
+    tui.expect("Downloads today's versions")
+    tui.send("\r")
+    # The packages are being downloaded: there is a lot left.
+    tui.expect("Get:1", 120)
+    assert len(builds_under_way()) == 1
+
+
+@pytest.mark.parametrize("way", ["cancel", "quit"])
+def test_real_build_is_stopped(tui, way, request):
+    """A build goes on during a shell, and cancelling it or quitting stops Podman.
+
+    Case: the TUI says that it was cancelled, and Podman goes on or leaves half an image.
+    Affects: tui.build, tui.main_screen, core.process.stream
+    How: a real build, stopped while it downloads packages; in one case after opening a shell.
+        Podman leaves its working container, as with Ctrl+C in the CLI: it is deleted here.
+    """
+    before = podman("images", "--all", "--quiet").stdout
+    request.addfinalizer(remove_working_containers(working_containers()))
+    start_build(tui)
+    if way == "cancel":
+        tui.send("\r")
+        wait_until(lambda: "shell_open" in read_actions(tui.workspace), "the shell to open", 30)
+        assert tui.run("sleep 1") == 0
+        tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+        assert len(builds_under_way()) == 1
+        tui.expect_new("What it has done so far", lambda: tui.send("c"))
+        # To the left of the button that has the focus.
+        tui.send("\x1b[D")
+        tui.expect_new("Cancelled after", lambda: tui.send("\r"))
+        assert builds_under_way() == []
+        tui.send("q")
+    else:
+        tui.expect_new("Quitting cancels it", lambda: tui.send("q"))
+        tui.send("\x1b[D")
+        tui.send("\r")
+    assert tui.wait() == 0
+    assert ("Stopping the build" in tui.text) == (way == "quit")
+    assert builds_under_way() == []
+    assert podman("images", "--all", "--quiet").stdout == before

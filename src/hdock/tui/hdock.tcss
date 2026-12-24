@@ -11,6 +11,7 @@ Screen {
 
 .panel {
     border: round $line;
+    border-subtitle-color: $foreground;
     border-title-color: $foreground;
     border-title-style: bold;
     border-title-align: left;
@@ -82,7 +83,7 @@ DataTable > .datatable--hover { background: $surface; }
 .-has-build #build { display: block; }
 #summary { width: 1fr; height: 1; }
 #toggle { width: auto; height: 1; }
-#toggle > KeyHint { width: auto; }
+#toggle > KeyHint { width: auto; margin-left: 3; }
 #steps, #output { display: none; }
 
 .-output #build { height: 15; padding: 1 2; }
@@ -98,6 +99,7 @@ DataTable > .datatable--hover { background: $surface; }
 }
 #step-list { height: auto; margin-bottom: 1; }
 #note { height: auto; width: 50; color: $muted; margin-bottom: 1; }
+#build.-ended #note { display: none; }
 
 /* Key bar --------------------------------------------------------------- */
 
@@ -124,9 +126,15 @@ ModalScreen { align: center middle; background: $scrim 78%; }
 .dialog.-danger { border: round $error; border-title-color: $error; }
 #new { width: 80; }
 #delete { width: 60; }
-#error { width: 76; }
-/* In cells: Textual ignores the other units here. It fits in 80 by 24. */
-#error > VerticalScroll { max-height: 14; }
+.-message { width: 76; }
+.-confirm { width: 60; }
+#new-build { width: 60; }
+#modes { width: 1fr; height: auto; max-height: 10; }
+/* In cells: Textual ignores the other units here. They fit in 80 by 24. */
+.-message > VerticalScroll { max-height: 14; }
+#new RadioSet { max-height: 5; }
+#problem { max-height: 4; color: $error; }
+#path { width: 1fr; }
 
 .row { height: auto; margin-bottom: 1; }
 .row > .label { width: 14; color: $dim; }
@@ -147,22 +155,26 @@ Input:focus { background: $line; }
 #delete Input { width: 100%; margin-bottom: 1; }
 
 RadioSet, RadioSet:focus { border: none; padding: 0; background: $dialog; width: 1fr; height: auto; }
-RadioSet > RadioButton, RadioSet:focus > RadioButton.-selected {
+Checkbox, Checkbox:focus, RadioSet > RadioButton, RadioSet:focus > RadioButton.-selected {
     background: $dialog;
     color: $foreground;
     padding: 0;
     width: 100%;
     border: none;
 }
-RadioSet:focus > RadioButton.-selected { background: $surface-high; }
-RadioButton > .toggle--button { background: transparent; color: $dim; }
-RadioButton.-on > .toggle--button { background: transparent; color: $accent; }
-RadioButton > .toggle--label, RadioSet:focus > RadioButton.-selected > .toggle--label {
+Checkbox:focus, RadioSet:focus > RadioButton.-selected { background: $surface-high; }
+Checkbox > .toggle--button, RadioButton > .toggle--button { background: transparent; color: $dim; }
+Checkbox.-on > .toggle--button, RadioButton.-on > .toggle--button {
+    background: transparent;
+    color: $accent;
+}
+Checkbox > .toggle--label, Checkbox:focus > .toggle--label, RadioButton > .toggle--label,
+RadioSet:focus > RadioButton.-selected > .toggle--label {
     background: transparent;
     color: $foreground;
     text-style: none;
 }
-RadioButton.-on > .toggle--label { text-style: bold; }
+Checkbox.-on > .toggle--label, RadioButton.-on > .toggle--label { text-style: bold; }
 
 .buttons { height: 1; }
 #new .buttons { margin-left: 14; }

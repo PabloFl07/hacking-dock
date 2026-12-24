@@ -82,6 +82,32 @@ def test_only_podman_and_host_import_process():
     assert files_importing(PACKAGE, "hdock.core.process") <= allowed
 
 
+@pytest.mark.parametrize("module", ["hdock.core.podman", "hdock.core.journal"])
+def test_interfaces_do_not_skip_the_logic(module):
+    """`cli` and `tui` use the operations of `core`, not the pieces they are made of.
+
+    Case: the TUI stops a container by itself, and the action is not logged.
+    Affects: cli, tui
+    How: the imports of both packages are walked with ast.
+    """
+    assert files_importing(PACKAGE / "cli", module) == set()
+    assert files_importing(PACKAGE / "tui", module) == set()
+
+
+def test_cli_loads_textual_only_when_needed():
+    """The CLI does not import the TUI on starting.
+
+    Case: every command, even `hdock ls`, takes longer because it loads Textual.
+    Affects: cli.main
+    How: the imports of cli/main.py outside its functions are read with ast.
+    """
+    tree = ast.parse((PACKAGE / "cli/main.py").read_text(encoding="utf-8"))
+    tree.body = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
+    source = ast.unparse(tree)
+    assert not imports_module(source, "hdock.cli", "textual")
+    assert not imports_module(source, "hdock.cli", "hdock.tui")
+
+
 def test_core_does_not_print_or_ask():
     """`core` does not write to the terminal or ask questions (R31).
 

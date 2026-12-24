@@ -1,0 +1,214 @@
+/* Every measure is in terminal cells.
+   The colors come from the theme in app.py: there are none written here. */
+
+Screen {
+    background: $background;
+    color: $foreground;
+    layout: vertical;
+}
+
+/* Panels ---------------------------------------------------------------- */
+
+.panel {
+    border: round $line;
+    border-title-color: $foreground;
+    border-title-style: bold;
+    border-title-align: left;
+    background: $background;
+    padding: 0 1;
+}
+
+.panel:focus, .panel:focus-within {
+    border: round $accent;
+    border-title-color: $accent;
+}
+
+#top { height: 1fr; }
+#lists { width: 1fr; }
+#engagements-panel { height: 1fr; }
+#images-panel { height: 11; }
+#detail { width: 44; height: 100%; }
+
+/* With the output open, the build needs the room of the images. */
+.-output #images-panel { display: none; }
+
+/* Tables ---------------------------------------------------------------- */
+
+DataTable, RichLog, VerticalScroll {
+    scrollbar-size: 0 1;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-color: $line;
+    scrollbar-color-hover: $dim;
+    scrollbar-color-active: $accent;
+}
+DataTable { background: $background; }
+/* Textual tints a focused table: here the border already shows the focus. */
+DataTable:focus, RichLog:focus, DataTable:focus > .datatable--header {
+    background-tint: $background 0%;
+}
+DataTable > .datatable--header { background: $background; color: $dim; text-style: none; }
+DataTable > .datatable--odd-row, DataTable > .datatable--even-row { background: $background; }
+DataTable > .datatable--hover { background: $surface; }
+#engagements:focus > .datatable--cursor, #images:focus > .datatable--cursor {
+    background: $selection;
+    color: $on-selection;
+    text-style: bold;
+}
+/* The detail still belongs to this row when the focus is elsewhere. */
+#engagements > .datatable--cursor { background: $surface; color: $foreground; text-style: bold; }
+
+.empty { display: none; padding: 0 1; color: $muted; }
+.-empty > DataTable { height: 1; }
+.-empty > .empty { display: block; }
+
+/* Detail ---------------------------------------------------------------- */
+
+#facts, #actions { height: auto; }
+#description { min-height: 1; margin-bottom: 1; }
+.fact { height: 1; }
+.fact > .name { width: 10; color: $dim; }
+.fact > .value { width: 1fr; }
+#warning-box { height: auto; }
+#warning { margin-bottom: 1; }
+#workspace { height: auto; margin: 1 0; }
+#workspace > Label { width: 100%; }
+#workspace > .name { color: $dim; }
+
+/* Build ----------------------------------------------------------------- */
+
+#build { height: 3; display: none; }
+.-has-build #build { display: block; }
+#summary { width: 1fr; height: 1; }
+#toggle { width: auto; height: 1; }
+#toggle > KeyHint { width: auto; }
+#steps, #output { display: none; }
+
+.-output #build { height: 15; padding: 1 2; }
+.-output #summary, .-output #toggle { display: none; }
+.-output #steps { display: block; width: 52; height: 100%; }
+.-output #output {
+    display: block;
+    width: 1fr;
+    height: 100%;
+    margin-left: 4;
+    background: $background;
+    color: $muted;
+}
+#step-list { height: auto; margin-bottom: 1; }
+#note { height: auto; width: 50; color: $muted; margin-bottom: 1; }
+
+/* Key bar --------------------------------------------------------------- */
+
+#keys { height: 1; padding: 0 2; background: $surface; }
+#keys KeyHint { width: auto; margin-right: 3; }
+#keys > Horizontal { width: auto; height: 1; }
+#keys > #space { width: 1fr; }
+#keys > KeyHint:last-of-type { margin-right: 0; }
+.-wide .-narrow-only { display: none; }
+
+/* Dialogs --------------------------------------------------------------- */
+
+ModalScreen { align: center middle; background: $scrim 78%; }
+
+.dialog {
+    border: round $accent;
+    border-title-color: $accent;
+    border-title-style: bold;
+    background: $dialog;
+    padding: 1 2;
+    height: auto;
+    max-height: 100%;
+}
+.dialog.-danger { border: round $error; border-title-color: $error; }
+#new { width: 80; }
+#delete { width: 60; }
+#error { width: 76; }
+/* In cells: Textual ignores the other units here. It fits in 80 by 24. */
+#error > VerticalScroll { max-height: 14; }
+
+.row { height: auto; margin-bottom: 1; }
+.row > .label { width: 14; color: $dim; }
+.help { color: $dim; margin-left: 14; margin-bottom: 1; height: 1; }
+.help.-invalid { color: $error; }
+.row.-tight { margin-bottom: 0; }
+
+Input, Input:focus {
+    border: none;
+    height: 1;
+    padding: 0 1;
+    background: $surface-high;
+    color: $foreground;
+}
+Input { width: 50; }
+/* A one-line field has no room for a border: the focus is shown by the background. */
+Input:focus { background: $line; }
+#delete Input { width: 100%; margin-bottom: 1; }
+
+RadioSet, RadioSet:focus { border: none; padding: 0; background: $dialog; width: 1fr; height: auto; }
+RadioSet > RadioButton, RadioSet:focus > RadioButton.-selected {
+    background: $dialog;
+    color: $foreground;
+    padding: 0;
+    width: 100%;
+    border: none;
+}
+RadioSet:focus > RadioButton.-selected { background: $surface-high; }
+RadioButton > .toggle--button { background: transparent; color: $dim; }
+RadioButton.-on > .toggle--button { background: transparent; color: $accent; }
+RadioButton > .toggle--label, RadioSet:focus > RadioButton.-selected > .toggle--label {
+    background: transparent;
+    color: $foreground;
+    text-style: none;
+}
+RadioButton.-on > .toggle--label { text-style: bold; }
+
+.buttons { height: 1; }
+#new .buttons { margin-left: 14; }
+Button, Button:hover, Button:focus {
+    border: none;
+    height: 1;
+    min-width: 8;
+    width: auto;
+    padding: 0 2;
+    margin-right: 2;
+    background: $surface-high;
+    color: $foreground;
+    text-style: bold;
+}
+Button.-primary, Button.-primary:hover, Button.-primary:focus { background: $accent; color: $on-selection; }
+Button.-secondary, Button.-secondary:hover, Button.-secondary:focus {
+    background: $selection;
+    color: $on-selection;
+}
+Button.-delete { background: $error; color: $on-selection; }
+Button:focus { text-style: bold underline; }
+Button:disabled { background: $surface-high; color: $muted; opacity: 1; text-opacity: 1; }
+
+/* 80 by 24 -------------------------------------------------------------- */
+
+.-narrow #top { layout: vertical; }
+.-narrow #lists { width: 100%; height: 1fr; }
+.-narrow #images-panel { display: none; }
+.-narrow #detail { width: 100%; height: 8; layout: horizontal; padding: 0 2; }
+.-narrow #facts { width: 44; }
+.-narrow #actions { width: 1fr; }
+.-narrow #description { margin: 0; }
+.-narrow .-wide-only { display: none; }
+.-narrow #workspace { margin: 0; }
+.-narrow #build { height: 1; border: none; padding: 0 3; }
+.-narrow.-output #detail { display: none; }
+.-narrow.-output #build { height: 14; border: round $line; padding: 0 1; }
+.-narrow.-output #build:focus-within { border: round $accent; }
+/* The title already says which step it is on. */
+.-narrow.-output #steps { display: none; }
+.-narrow.-output #output { margin-left: 0; }
+/* `i` swaps the lists when there is no room for both. */
+.-narrow.-images #images-panel { display: block; height: 1fr; }
+.-narrow.-images #engagements-panel { display: none; }
+
+/* Wide but short: the images go first, and then part of the output. */
+.-short.-wide #images-panel { display: none; }
+.-short.-wide.-output #build { height: 12; }
+.-short #note { display: none; }

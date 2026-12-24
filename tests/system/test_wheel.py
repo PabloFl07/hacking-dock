@@ -30,6 +30,9 @@ def test_installed_package_works_outside_the_repo(light_image, tmp_path):
     command = [str(tmp_path / "venv/bin/hdock"), "--help"]
     assert subprocess.run(command, capture_output=True, cwd=tmp_path).returncode == 0
 
+    # `hdock tui` cannot run here, without a terminal, and it only reads this file on starting.
+    assert list(tmp_path.glob("venv/lib/python*/site-packages/hdock/tui/hdock.tcss"))
+
     installed = RealHdock(tmp_path / "lab", python)
     try:
         build = installed.run("build", "light", "--cache")

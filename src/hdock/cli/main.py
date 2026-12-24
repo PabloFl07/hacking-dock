@@ -4,7 +4,6 @@ import os
 import sys
 import traceback
 from collections import deque
-from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -16,6 +15,7 @@ from hdock.core.engagements import ActionResult, EngagementStatus, State
 from hdock.core.errors import HdockError, HostError, PodmanError, UsageError
 from hdock.core.host import CheckResult, Fix, Status
 from hdock.core.workspaces import Workspace
+from hdock.text import DATE_FORMAT, ago, file_size, image_size
 
 app = typer.Typer(
     help="Containerized environments for security engagements.",
@@ -41,7 +41,6 @@ EngagementId = Annotated[str, typer.Argument(metavar="ID", help="Engagement iden
 
 # Build lines shown when it fails.
 _FAILURE_LINES = 30
-_DATE_FORMAT = "%Y-%m-%d %H:%M"
 # Symbol, color, and singular and plural name of each `setup` result.
 _STATUS_STYLES = {
     Status.OK: ("✔", typer.colors.GREEN, "ok", "ok"),
@@ -200,7 +199,7 @@ def build(
         raise
     typer.echo("Tag:  " + image.tag)
     typer.echo("ID:   " + image.id)
-    typer.echo("Size: " + _size(image))
+    typer.echo("Size: " + image_size(image))
     typer.echo("Next step: {} create ID --modes {}".format(APP_NAME, ",".join(image.modes)))
 
 
@@ -216,8 +215,8 @@ def list_images() -> None:
         return
     rows = [("TAG", "MODES", "CREATED", "SIZE", "ID")]
     for image in found:
-        created = image.built_at.strftime(_DATE_FORMAT)
-        rows.append((image.tag, ",".join(image.modes), created, _size(image), image.short_id))
+        created = image.built_at.strftime(DATE_FORMAT)
+        rows.append((image.tag, ",".join(image.modes), created, image_size(image), image.short_id))
     _show_table(rows)
 
 
@@ -332,6 +331,22 @@ def ls(
     _suggest_prune(sum(status.state == State.NO_CONTAINER for status in statuses))
 
 
+@app.command(rich_help_panel=_DAILY, epilog=_examples("tui"))
+def tui() -> None:
+    """Open the terminal interface.
+
+    Shows the engagements and the images, and keeps them up to date.
+    """
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise UsageError("The interface needs an interactive terminal, without redirections.")
+    # Textual is slow to import: the other commands must not pay for it.
+    from hdock.tui.app import HdockApp
+
+    interface = HdockApp()
+    interface.run()
+    raise typer.Exit(interface.return_code or 0)
+
+
 @app.command(
     rich_help_panel=_CLEANUP,
     epilog=_examples("archive lab-demo", "archive lab-demo --dest /media/usb"),
@@ -440,7 +455,7 @@ def _usage(status: EngagementStatus) -> tuple[str, str]:
     if status.state == State.NO_WORKSPACE:
         return "-", "-"
     workspace = workspaces.describe(status)
-    return _bytes(workspace.size), _ago(workspace.idle)
+    return file_size(workspace.size), ago(workspace.idle)
 
 
 def _suggest_prune(count: int) -> None:
@@ -474,10 +489,10 @@ def _offer_deletion_after_archive(engagement_id: str) -> bool:
 def _offer_deletion(workspace: Workspace) -> bool:
     """Shows what would be lost and deletes it if the user types the exact name."""
     typer.secho("\n" + workspace.id, bold=True, err=True)
-    typer.echo("  Created:     " + _ago(workspace.age), err=True)
-    typer.echo("  Last change: " + _ago(workspace.idle), err=True)
+    typer.echo("  Created:     " + ago(workspace.age), err=True)
+    typer.echo("  Last change: " + ago(workspace.idle), err=True)
     typer.echo(
-        "  Contents:    {} files, {}".format(workspace.files, _bytes(workspace.size)), err=True
+        "  Contents:    {} files, {}".format(workspace.files, file_size(workspace.size)), err=True
     )
     typer.echo("  Directory:   " + str(workspace.path), err=True)
     if workspace.has_container:
@@ -490,26 +505,6 @@ def _offer_deletion(workspace: Workspace) -> bool:
     workspaces.delete(workspace.id)
     typer.echo("{}: engagement deleted".format(workspace.id))
     return True
-
-
-def _ago(elapsed: timedelta | None) -> str:
-    if elapsed is None:
-        return "-"
-    minutes = int(elapsed.total_seconds() // 60)
-    for size, singular, plural in ((1440, "day", "days"), (60, "hour", "hours")):
-        count = minutes // size
-        if count == 1:
-            return "1 {} ago".format(singular)
-        if count > 1:
-            return "{} {} ago".format(count, plural)
-    return "less than 1 hour ago"
-
-
-def _bytes(size: int) -> str:
-    for unit, name in ((10**9, "GB"), (10**6, "MB"), (10**3, "KB")):
-        if size >= unit:
-            return "{:.1f} {}".format(size / unit, name)
-    return "{} B".format(size)
 
 
 def _confirm_removal(engagement_id: str) -> None:
@@ -540,10 +535,6 @@ def _show_table(rows: list[tuple[str, ...]]) -> None:
         typer.echo("  ".join(cells).rstrip())
 
 
-def _size(image: images.Image) -> str:
-    return "{:.0f} MB".format(image.size / 1_000_000)
-
-
 def _row(status: EngagementStatus) -> tuple[str, str, str, str, str]:
     modes = ",".join(status.modes)
     if not modes:
@@ -553,7 +544,7 @@ def _row(status: EngagementStatus) -> tuple[str, str, str, str, str]:
     if status.engagement is not None:
         image = status.engagement.image_tag
     if status.created_at is not None:
-        created = status.created_at.strftime(_DATE_FORMAT)
+        created = status.created_at.strftime(DATE_FORMAT)
     return status.id, status.state.value, modes, image, created
 
 

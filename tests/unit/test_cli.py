@@ -121,7 +121,7 @@ def test_empty_lists_suggest_the_next_step(cli, podman, command, suggestion):
 
 COMMANDS = {
     "Setup": ["setup", "build", "images"],
-    "Daily use": ["create", "start", "shell", "stop", "ls"],
+    "Daily use": ["create", "start", "shell", "stop", "ls", "tui"],
     "Closing and cleanup": ["archive", "rm", "prune"],
 }
 

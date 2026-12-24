@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run ruff:*)",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run pre-commit:*)",
+      "Bash(uv sync:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "ask": [
+      "Bash(uv add:*)",
+      "Bash(uv remove:*)",
+      "Bash(podman:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)"
+    ],
+    "deny": [
+      "Read(**/workspaces/**)",
+      "Read(**/secrets/**)",
+      "Read(**/*.age)",
+      "Read(**/*.ovpn)",
+      "Read(**/.env)",
+      "Bash(podman system reset:*)",
+      "Bash(podman rmi -a:*)"
+    ]
+  }
+}

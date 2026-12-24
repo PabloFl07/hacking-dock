@@ -1,0 +1,53 @@
+description = "Utilities common to all modes"
+
+[[tool]]
+name = "ca-certificates"
+source = "apt"
+
+[[tool]]
+name = "curl"
+source = "apt"
+
+[[tool]]
+name = "git"
+source = "apt"
+
+[[tool]]
+name = "iproute2"
+source = "apt"
+
+[[tool]]
+name = "iputils-ping"
+source = "apt"
+
+[[tool]]
+name = "jq"
+source = "apt"
+
+[[tool]]
+name = "less"
+source = "apt"
+
+[[tool]]
+name = "libcap2-bin"
+source = "apt"
+
+[[tool]]
+name = "tmux"
+source = "apt"
+
+[[tool]]
+name = "vim"
+source = "apt"
+
+[[tool]]
+name = "zsh"
+source = "apt"
+
+[[tool]]
+name = "zsh-autosuggestions"
+source = "apt"
+
+[[tool]]
+name = "zsh-syntax-highlighting"
+source = "apt"

@@ -1,0 +1,64 @@
+# hdock's single image: Kali plus the packages of the requested modes.
+# The context holds packages.txt, shell/ and scripts/.
+# The echo "@hdock …" lines announce each step: core/images.py recognizes them.
+
+# No default value: the build fails if the starting base is not specified.
+ARG BASE_DIGEST
+FROM docker.io/kalilinux/kali-rolling@${BASE_DIGEST}
+
+# All in a single RUN, so that the packages come from the same "apt-get update".
+RUN --mount=type=bind,source=packages.txt,target=/tmp/packages.txt \
+    set -eu; \
+    echo "@hdock Installing packages"; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get full-upgrade -y; \
+    xargs -a /tmp/packages.txt apt-get install -y --no-install-recommends; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+# A binary with capabilities the container does not have will not run at all
+# ("Operation not permitted"). They are removed from all of them, and then checked.
+RUN set -eu; \
+    echo "@hdock Removing capabilities from binaries"; \
+    getcap -r / 2>/dev/null | sed 's/ cap_.*$//' | while IFS= read -r file; do \
+        echo "Removing capabilities from ${file}"; \
+        setcap -r "${file}"; \
+    done; \
+    remaining="$(getcap -r / 2>/dev/null)"; \
+    if [ -n "${remaining}" ]; then \
+        echo "Binaries with capabilities remain: ${remaining}" >&2; \
+        exit 1; \
+    fi
+
+# Powerlevel10k is not in apt. A git tag can be moved: the commit is checked.
+RUN set -eu; \
+    echo "@hdock Installing Powerlevel10k"; \
+    tag=v1.21.0; \
+    expected=50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f; \
+    target=/usr/share/powerlevel10k; \
+    git -c advice.detachedHead=false clone --depth 1 --branch "${tag}" \
+        https://github.com/romkatv/powerlevel10k.git "${target}"; \
+    actual="$(git -C "${target}" rev-parse HEAD)"; \
+    if [ "${actual}" != "${expected}" ]; then \
+        echo "Unexpected Powerlevel10k commit: ${actual} (expected ${expected})" >&2; \
+        exit 1; \
+    fi; \
+    rm -rf "${target}/.git"
+
+COPY shell/ /etc/hdock/shell/
+COPY --chmod=0755 scripts/ /opt/hdock/bin/
+
+# /shared/bin goes last: a shared script cannot replace a system program.
+ENV LANG=C.UTF-8 \
+    NMAP_UNPRIVILEGED=1 \
+    PATH=/opt/hdock/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/shared/bin
+
+RUN set -eu; \
+    echo "@hdock Configuring the shell"; \
+    echo 'source /etc/hdock/shell/zshrc' > /root/.zshrc; \
+    usermod --shell /usr/bin/zsh root
+
+WORKDIR /workspace
+
+CMD ["sleep", "infinity"]

@@ -1,0 +1,148 @@
+import stat
+
+import pytest
+
+from hdock.core import paths
+from hdock.core.errors import HdockError, UsageError
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    """Temporary home directory: no test touches the user's."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    return tmp_path
+
+
+def write_config(content):
+    file = paths.config_file()
+    file.parent.mkdir(parents=True)
+    file.write_text(content, encoding="utf-8")
+    return file
+
+
+def mode(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.parametrize(
+    "engagement_id", ["../x", "A", "a b", "-x", "", "ab", "a" * 41, "abc\n", "abc-", "añb"]
+)
+def test_invalid_id_never_becomes_a_path(engagement_id):
+    """An invalid id is rejected and no path is obtained (R16).
+
+    Case: with "../x", a directory outside the workspaces is created or read.
+    Affects: core.paths.workspace_dir
+    How: ids with characters, lengths or hyphens that are not allowed.
+    """
+    with pytest.raises(UsageError) as caught:
+        paths.workspace_dir(engagement_id)
+    assert caught.value.exit_code == 2
+
+
+@pytest.mark.parametrize("engagement_id", ["abc", "a" * 40, "lab-demo-2"])
+def test_valid_id_gives_its_workspace(home, engagement_id):
+    """A valid id gives a directory with its name.
+
+    Case: validation rejects the shortest or longest ids by one character.
+    Affects: core.paths.workspace_dir
+    How: ids of 3 and 40 characters and one with hyphens.
+    """
+    expected = home / ".local/share/hdock/workspaces" / engagement_id
+    assert paths.workspace_dir(engagement_id) == expected
+
+
+@pytest.mark.parametrize("value", [None, "", "relative"])
+def test_default_paths_without_valid_xdg(home, monkeypatch, value):
+    """Without valid XDG variables, the default paths are used.
+
+    Case: with an empty XDG_DATA_HOME, the workspaces end up in the current directory.
+    Affects: core.paths.load_settings, core.paths.config_file
+    How: variables unset, empty and with a relative path.
+    """
+    if value is not None:
+        monkeypatch.setenv("XDG_CONFIG_HOME", value)
+        monkeypatch.setenv("XDG_DATA_HOME", value)
+    data = home / ".local/share/hdock"
+    assert paths.load_settings() == paths.Settings(data / "workspaces", data / "shared")
+    assert paths.config_file() == home / ".config/hdock/config.toml"
+
+
+def test_xdg_variables_are_respected(home, monkeypatch):
+    """The XDG variables change where data and configuration are stored.
+
+    Case: XDG_DATA_HOME is ignored and the data goes to a disk the user did not want.
+    Affects: core.paths.load_settings, core.paths.config_file
+    How: both variables with different absolute paths.
+    """
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "c"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / "d"))
+    assert paths.load_settings().shared_dir == home / "d/hdock/shared"
+    assert paths.config_file() == home / "c/hdock/config.toml"
+
+
+def test_config_accepts_absolute_and_home_paths(home):
+    """The paths in config.toml can be absolute or start with ~.
+
+    Case: "~" is not expanded and a directory with that name is created.
+    Affects: core.paths.load_settings
+    How: config.toml with a path of each kind.
+    """
+    write_config('workspaces_dir = "/srv/ws"\nshared_dir = "~/common"\n')
+    settings = paths.load_settings()
+    assert str(settings.workspaces_dir) == "/srv/ws"
+    assert settings.shared_dir == home / "common"
+
+
+@pytest.mark.parametrize(
+    ("content", "mentioned"),
+    [
+        ('shared_dir = "relative"', "shared_dir"),
+        ('shared_dir = ""', "shared_dir"),
+        ("shared_dir = 3", "shared_dir"),
+        ('shared_dirr = "/srv"', "shared_dirr"),
+        ("shared_dir = ", "TOML"),
+    ],
+)
+def test_wrong_config_is_rejected(content, mentioned):
+    """An incorrect config.toml gives an error that says which file and which key.
+
+    Case: a typo is silently ignored and the default paths are used.
+    Affects: core.paths.load_settings
+    How: relative path, empty path, number, unknown key and malformed TOML.
+    """
+    file = write_config(content)
+    with pytest.raises(HdockError) as caught:
+        paths.load_settings()
+    assert str(file) in str(caught.value)
+    assert mentioned in str(caught.value)
+
+
+def test_base_dirs_are_private_and_existing_ones_are_kept(home):
+    """New directories are the user's only, and existing ones are not touched.
+
+    Case: other users of the machine can read the newly created workspaces.
+    Affects: core.paths.ensure_base_dirs
+    How: shared/ already exists with 0755; the directories are created twice.
+    """
+    data = home / ".local/share/hdock"
+    (data / "shared").mkdir(parents=True)
+    (data / "shared").chmod(0o755)
+    paths.ensure_base_dirs()
+    paths.ensure_base_dirs()
+    assert mode(data / "workspaces") == 0o700
+    assert mode(data / "shared") == 0o755
+
+
+def test_base_dir_that_cannot_be_created_is_reported(home):
+    """If a directory cannot be created, the error says which one.
+
+    Case: there is a file with that name and the user sees a Python traceback.
+    Affects: core.paths.ensure_base_dirs
+    How: shared_dir points to a regular file.
+    """
+    (home / "occupied").touch()
+    write_config('shared_dir = "~/occupied"')
+    with pytest.raises(HdockError, match="occupied"):
+        paths.ensure_base_dirs()

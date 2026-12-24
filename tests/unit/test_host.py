@@ -1,0 +1,111 @@
+import os
+import pwd
+
+import pytest
+
+from hdock.core import host
+from hdock.core.host import Status
+
+USER = pwd.getpwuid(os.getuid()).pw_name
+UID = str(os.getuid())
+
+
+def check_ids(subuid, subgid, has_programs=True):
+    """Result with that content in both files. `None` means it does not exist."""
+    for file, content in ((host.SUBUID_FILE, subuid), (host.SUBGID_FILE, subgid)):
+        if content is not None:
+            file.write_text(content, encoding="utf-8")
+    return host._check_subordinate_ids(has_programs)
+
+
+def commands(result):
+    return [step.command for step in result.fix.steps]
+
+
+def test_new_range_does_not_overlap_any_other():
+    """The range offered starts after all the existing ones (R4).
+
+    Case: two users share ids and one can access the files of the other's containers.
+    Affects: core.host._check_subordinate_ids
+    How: ranges of other users, the highest only in subgid and followed by a broken line.
+    """
+    result = check_ids("ana:100000:65536\n", "ana:100000:65536\nluis:300000:1000\nbroken\n")
+    assert commands(result) == [
+        "sudo usermod --add-subuids 301000-366535 --add-subgids 301000-366535 " + USER,
+        "podman system migrate",
+    ]
+    assert "containers" in result.fix.warning
+
+
+def test_no_range_is_proposed_if_none_is_left():
+    """If there are no ids left, it says so instead of offering an impossible range.
+
+    Case: usermod gets ids above the Linux maximum and leaves the file unusable.
+    Affects: core.host._check_subordinate_ids
+    How: another user takes up almost to the last 32-bit id.
+    """
+    result = check_ids("ana:4294900000:60000\n", "")
+    assert result.status == Status.MISSING
+    assert result.fix is None
+
+
+@pytest.mark.parametrize(
+    ("content", "enough"),
+    [
+        (USER + ":100000:65536\n", True),
+        (UID + ":100000:65536\n", True),
+        (USER + ":100000:30000\n" + USER + ":200000:35536\n", True),
+        (USER + ":100000:65535\n", False),
+        (USER + "x:100000:65536\n", False),
+        (None, False),
+    ],
+)
+def test_range_must_be_large_enough(content, enough):
+    """The user needs 65536 ids of their own, adding up their ranges.
+
+    Case: with a small range, the build fails halfway with an error that is hard to understand.
+    Affects: core.host._check_subordinate_ids
+    How: by name, by UID, split up, one too few, of another user and without a file.
+    """
+    assert (check_ids(content, content).status == Status.OK) == enough
+
+
+def test_only_the_missing_file_is_changed():
+    """If only one range file is missing, that one is created and the other is left alone.
+
+    Case: usermod refuses because /etc/subgid does not exist, or the subuid range is duplicated.
+    Affects: core.host._check_subordinate_ids
+    How: correct subuid and missing subgid.
+    """
+    result = check_ids(USER + ":100000:65536\n", None)
+    assert commands(result) == [
+        "sudo touch {}".format(host.SUBGID_FILE),
+        "sudo usermod --add-subgids 165536-231071 " + USER,
+        "podman system migrate",
+    ]
+
+
+def test_range_waits_for_the_programs():
+    """Without Podman installed, the fix that ends up using it is not offered.
+
+    Case: the range is added and then `podman system migrate` fails because there is no Podman.
+    Affects: core.host._check_subordinate_ids
+    How: without ranges and without programs.
+    """
+    result = check_ids("", "", has_programs=False)
+    assert result.status == Status.MISSING
+    assert result.fix is None
+
+
+def test_programs_are_not_installed_without_pacman(monkeypatch):
+    """On a system without pacman, it says what is missing and offers nothing.
+
+    Case: on another distribution, a command that does not exist is offered.
+    Affects: core.host._check_programs
+    How: no program available.
+    """
+    monkeypatch.setattr(host.shutil, "which", lambda name: None)
+    result = host._check_programs(["passt"])
+    assert result.status == Status.MISSING
+    assert "passt" in result.message
+    assert result.fix is None

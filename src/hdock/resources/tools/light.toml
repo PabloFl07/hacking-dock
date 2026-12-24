@@ -1,0 +1,17 @@
+description = "Basic reconnaissance and practice"
+
+[[tool]]
+name = "nmap"
+source = "apt"
+
+[[tool]]
+name = "bind9-dnsutils"
+source = "apt"
+
+[[tool]]
+name = "whois"
+source = "apt"
+
+[[tool]]
+name = "netcat-openbsd"
+source = "apt"

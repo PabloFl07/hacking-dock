@@ -1,0 +1,17 @@
+bind9-dnsutils
+ca-certificates
+curl
+git
+iproute2
+iputils-ping
+jq
+less
+libcap2-bin
+netcat-openbsd
+nmap
+tmux
+vim
+whois
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting

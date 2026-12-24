@@ -1,0 +1,35 @@
+# hdock's zsh configuration. Loaded by /root/.zshrc.
+# The order matters: it is explained in docs/drafts/fase-1.md §9.
+
+# 1. zsh options and history. INC_APPEND_HISTORY writes each command right away,
+#    so that it is not lost if the container stops with the session open.
+HISTFILE=/root/.zsh_history
+HISTSIZE=50000
+SAVEHIST=50000
+setopt EXTENDED_HISTORY INC_APPEND_HISTORY INTERACTIVE_COMMENTS
+
+# 2. Suggestions
+source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+
+# 3. Prompt configuration, followed by what corrects it
+source /etc/hdock/shell/p10k.zsh
+typeset -g POWERLEVEL9K_INSTANT_PROMPT=off       # clashes with the notices shown on login
+typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true   # would download a binary on startup
+
+# 4. Theme
+source /usr/share/powerlevel10k/powerlevel10k.zsh-theme
+
+# 5. Aliases
+source /etc/hdock/shell/aliases.zsh
+
+# 6. Standalone tweaks. With (N) there is no error if none exist.
+for _hdock_file in /shared/zsh/*.zsh(N); do
+  source "$_hdock_file"
+done
+unset _hdock_file
+
+# 7. Highlighting, after the other plugins
+source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+
+# 8. Command log, always last
+source /etc/hdock/shell/logging.zsh

@@ -1,0 +1,308 @@
+# User manual
+
+> ⚠️ **`hdock` is not yet suitable for real engagements.** It does not check authorization or scope, and data is stored unencrypted. Use it only with labs and machines of your own.
+
+1. [Concepts](#1-concepts)
+2. [Install, update and uninstall](#2-install-update-and-uninstall)
+3. [Prepare an image](#3-prepare-an-image)
+4. [Work on an engagement](#4-work-on-an-engagement)
+5. [Finish: archive and delete](#5-finish-archive-and-delete)
+6. [Where the data is stored](#6-where-the-data-is-stored)
+7. [The command log](#7-the-command-log)
+8. [Configuration and customization](#8-configuration-and-customization)
+9. [Troubleshooting](#9-troubleshooting)
+10. [Quick reference](#10-quick-reference)
+
+## 1. Concepts
+
+| Term | What it is |
+|---|---|
+| **Mode** | A list of tools. For now only `light` exists: `nmap`, `dig`, `whois` and `netcat`, plus the common utilities (`curl`, `git`, `jq`, `tmux`, `vim`…) |
+| **Image** | Kali with the tools of a mode, as they were on the day you built it. It never changes |
+| **Engagement** | A container and a working directory with the same name |
+| **Workspace** | That working directory. It lives on your machine, and inside the container it is `/workspace` |
+
+The container is disposable and the workspace is not: **only what you save in `/workspace` is kept.**
+
+## 2. Install, update and uninstall
+
+You need Linux, [uv](https://docs.astral.sh/uv/) and Podman 5.0 or later. From the repository directory:
+
+```bash
+uv tool install .
+hdock setup
+```
+
+If your terminal cannot find `hdock`, run `uv tool update-shell` and open a new one. Always use your own user, without `sudo`.
+
+### `hdock setup`
+
+Checks your machine and offers fixes. It shows the commands of each one and asks before running them. You can repeat it whenever you like; with `--check` it only looks.
+
+| Check | If it fails |
+|---|---|
+| `podman`, `passt` and `newuidmap` | Essential. On Arch and its derivatives it offers to install them; on other distributions it says which ones are missing |
+| Podman 5.0 or later | Essential. You have to update it yourself |
+| Ranges in `/etc/subuid` and `/etc/subgid` | Essential. It offers to add them. The fix stops the running containers |
+| `hdock`'s directories and their permissions | It offers to create them and close them to other users |
+| 10 GB free for the images | Only a warning |
+| A [Nerd Font](https://www.nerdfonts.com/) installed | Only a warning: without one, the prompt does not show its icons properly. Your terminal must also be configured to use it |
+
+### Update
+
+After pulling the repository changes: `uv tool install --reinstall .`
+
+### Uninstall
+
+`uv tool uninstall hdock`. It does not delete your engagements, containers or images.
+
+## 3. Prepare an image
+
+```bash
+hdock build light
+hdock images
+```
+
+```
+TAG                       MODES  CREATED           SIZE    ID
+hdock:light-2026.12.23.2  light  2026-12-23 16:49  404 MB  20e6af8879d0
+hdock:light-2026.12.23    light  2026-12-23 15:52  404 MB  abaec777292a
+```
+
+- It downloads today's versions, so it needs network access and takes a few minutes.
+- The tag includes the date. If you build another one on the same day, it adds `.2`, `.3`…
+- A new image does not change the earlier ones or the engagements that use them.
+- Build it right before starting an engagement. `hdock create` warns you if it is more than 7 days old.
+
+| Option | What it is for |
+|---|---|
+| `--verbose` | See all of Podman's output. Without it, if something fails you are shown the last 30 lines |
+| `--base-digest sha256:…` | Start from a specific Kali image. The packages are still today's |
+| `--cache` | Reuse earlier layers. For development only: the date in the tag is no longer the date of the packages |
+
+> **Be careful with `podman system prune -a`:** it can delete your images if they have no container. They cannot be recovered, because another build would have the packages of that day.
+
+## 4. Work on an engagement
+
+### Create it
+
+```bash
+hdock create lab-demo --modes light --description "Test lab"
+```
+
+- The name has 3 to 40 characters: unaccented lowercase letters, digits and hyphens, with no hyphen at the start or the end.
+- `--modes` uses the newest image with those modes. To choose another one, use `--image` with its tag or its ID: `--image light-2026.12.23` or `--image abaec777292a`.
+- The container stays stopped until you open a shell. If anything fails, nothing is left half done.
+
+### Open a shell
+
+```bash
+hdock shell lab-demo
+```
+
+It starts the container if needed and takes you to `/workspace`. You can open several at once, from other terminals.
+
+Inside you are root, but only in the container: on your machine that is equivalent to your own user, and the files you create in `/workspace` are yours.
+
+When you leave with `exit`, the container **keeps running**, along with anything you left running in it.
+
+### Stop and continue another day
+
+```bash
+hdock stop lab-demo     # stop the container and close all its shells
+hdock shell lab-demo    # start it again and pick up where you left off
+```
+
+`hdock start` starts it without opening a shell. After you restart your machine, containers show as stopped.
+
+### See the existing ones
+
+```bash
+hdock ls
+hdock ls -s     # add the size and last change of each one
+```
+
+| State | Meaning |
+|---|---|
+| `running` | The container is running |
+| `stopped` | The container exists, but it is stopped |
+| `no container` | Only the directory is left, after `hdock rm`. You can look at it, archive it or delete it, but not start it again |
+| `no workspace` | There is a container, but its directory is missing or the one there is not `hdock`'s. You can stop it and delete it |
+
+### What to keep in mind inside
+
+- **Network traffic goes out through your machine (NAT).** There is no layer 2 access: no ARP and no Wi-Fi.
+- **`nmap` does a *connect scan* (`-sT`)** instead of SYN, because it has no permission to use raw sockets.
+- **Your machine's proxy variables are not copied** to the container.
+- **Anything you install with `apt` is lost when the container is deleted**, and its version is not recorded.
+
+## 5. Finish: archive and delete
+
+| I want to… | Command | Container | Data |
+|---|---|---|---|
+| Save a copy | `hdock archive ID` | Offers to delete it | Zip, and offers to delete the data |
+| Remove only the container | `hdock rm ID` | Deleted | Kept |
+| Delete everything without a copy | `hdock rm ID --data` | Deleted | Deleted |
+| Review the ones that no longer have a container | `hdock prune` | — | Asks one at a time |
+
+**To delete data you have to type the name of the engagement.** No option skips this, and it cannot be undone:
+
+```
+lab-demo
+  Created:     3 days ago
+  Last change: 2 hours ago
+  Contents:    6 files, 1.8 KB
+  Directory:   /home/user/.local/share/hdock/workspaces/lab-demo
+Warning: all its contents will be deleted, and this cannot be undone.
+To delete it, type its name; to keep it, press Enter:
+```
+
+### Archive
+
+```bash
+hdock stop lab-demo
+hdock archive lab-demo
+hdock archive lab-demo --dest /media/usb
+```
+
+- The container must be stopped, so that files do not change halfway through.
+- It creates `lab-demo-<date>T<time>.zip` in Downloads, in the `archive_dir` directory of the [configuration](#8-configuration-and-customization), or in the one you specify. It never overwrites another file.
+- It checks that the zip is identical to the original before offering to delete anything, and shows its SHA-256.
+- **The zip is not encrypted.**
+- It does not save what is in the container outside `/workspace`.
+
+To look inside a zip, extract it wherever you like. If you extract it with its original name into the workspaces directory, `hdock ls` shows it as `no container`.
+
+### After `hdock rm`
+
+The directory is still there and its name is still taken, but no other container can be linked to it. To continue, create another engagement, for example `lab-demo-2`, and copy what you need. To free the name, archive it or delete it.
+
+## 6. Where the data is stored
+
+| Path | Contents |
+|---|---|
+| `~/.local/share/hdock/workspaces/` | One directory per engagement |
+| `~/.local/share/hdock/shared/` | Anything you want available in every engagement. Inside it is `/shared`, read-only |
+| `~/.local/share/hdock/workspaces.log` | What was archived or deleted, when, and the path and SHA-256 of each zip |
+| `~/.config/hdock/config.toml` | Configuration, optional |
+
+Each engagement contains:
+
+| Path | Contents |
+|---|---|
+| `.hdock` | Identifies the directory as `hdock`'s. Do not change or delete it |
+| `engagement.yaml` | Name, description, date and the exact image it uses |
+| `notes/` | Your notes. In `findings/` there is a template to copy |
+| `evidence/` | Screenshots, tool output and files |
+| `logs/history/commands.jsonl` | The shell commands |
+| `logs/management.log` | What you do with `hdock`: create, start, stop… |
+
+`hdock` only touches the directories it has created. If you put one of your own there, or copy or rename an engagement, it warns you that it is not a workspace of its own and ignores it.
+
+## 7. The command log
+
+Each command leaves two lines in `logs/history/commands.jsonl`, one when it starts and one when it ends:
+
+```json
+{"event":"start","id":"20261223T184424-4678-1","ts":"2026-12-23T18:44:29+01:00","cwd":"/workspace","cmd":"nmap --version"}
+{"event":"end","id":"20261223T184424-4678-1","ts":"2026-12-23T18:44:29+01:00","exit_code":0}
+```
+
+The `id` is the session and the command number. A `start` line without its `end` means that the session was cut off, unless the command is `exit` itself.
+
+To see the commands with their time, from the engagement's directory:
+
+```bash
+jq -r 'select(.event == "start") | .ts + "  " + .cmd' logs/history/commands.jsonl
+```
+
+### Its limits
+
+- **It stores the passwords** you type as arguments of a command.
+- **It does not see what happens inside another program**: a `bash` shell, a script or a remote session. Only the command that opened it is recorded.
+- **It does not store the output** of the commands. If you need it, redirect it to `evidence/`.
+- **It can be modified**: inside you are root, so it does not prove that nobody has tampered with it.
+- Inside `tmux` it does log the commands, but with a different session identifier.
+
+If you see `LOG NOT AVAILABLE`, the log could not be written. Check that `logs/history/` exists and that there is disk space left.
+
+## 8. Configuration and customization
+
+### Use other directories
+
+Create `~/.config/hdock/config.toml` with the keys you want to change:
+
+```toml
+workspaces_dir = "~/engagements"
+shared_dir = "~/engagements-shared"
+archive_dir = "~/engagements-archive"     # it has to exist
+```
+
+Paths must be absolute or start with `~`. Change them before creating engagements: `hdock` does not move existing ones, and their containers would keep using the previous directory.
+
+### Your aliases and scripts
+
+Whatever you put in `~/.local/share/hdock/shared/` is available in every engagement, without rebuilding the image:
+
+| On your machine | Effect inside |
+|---|---|
+| `shared/zsh/*.zsh` | Loaded every time a shell opens. For aliases and settings |
+| `shared/bin/` | Its executables can be called by name. They do not replace the system's |
+
+Avoid aliases for auditing tools: the log stores what you type, not the options the alias adds.
+
+## 9. Troubleshooting
+
+**`There is no image with the modes: light`**
+Build it with `hdock build light`.
+
+**`The workspace … already exists` when creating an engagement**
+The name is taken, perhaps by one that no longer has a container. Use another one, or free it with `hdock archive` or `hdock rm ID --data`.
+
+**`… is not an hdock workspace`**
+The directory lacks the `.hdock` file, or the file does not match its name. If you renamed the directory, give it back its original name. If it is one of your own, move it somewhere else.
+
+**`the container was not created for the directory that now has its name`**
+You replaced the directory with another one of the same name. Put the original back, or delete the container with `hdock rm ID`.
+
+**`there are files your user cannot read or delete`**
+A program in the container left them that way. The message itself includes the commands that fix it; run them and try again.
+
+**The prompt icons look like squares**
+Configure a Nerd Font in your terminal. Installing it is not enough.
+
+**I cancelled a build with Ctrl+C**
+No image is created, but Podman leaves behind an intermediate container that takes up disk space. `hdock` does not delete it, because it could belong to another build of yours. Check that you have none in progress and run:
+
+```bash
+podman ps -a --external        # look for kali-rolling-working-container, with status Storage
+podman rm --force <ID>
+```
+
+**Any other error**
+Run the command again with `--debug` right after `hdock`, to see the full traceback: `hdock --debug ls`.
+
+## 10. Quick reference
+
+| Command | What it does |
+|---|---|
+| `hdock setup [--check]` | Checks your machine and offers fixes |
+| `hdock build MODES [--verbose] [--base-digest D] [--cache]` | Builds an image |
+| `hdock images` | Lists the images |
+| `hdock create ID [--modes M] [--image I] [--description T]` | Creates an engagement. Needs `--modes` or `--image` |
+| `hdock start ID` | Starts the container |
+| `hdock shell ID` | Opens a shell. Starts the container if needed |
+| `hdock stop ID` | Stops the container and closes its shells |
+| `hdock ls [-s]` | Lists the engagements |
+| `hdock archive ID [--dest DIR]` | Saves the data to a zip and offers to delete the engagement |
+| `hdock rm ID [--yes]` | Deletes the container and keeps the data. `--yes` does not ask |
+| `hdock rm ID --data` | Deletes the container and the data |
+| `hdock prune` | Reviews the engagements without a container, one at a time |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | The operation failed, or you answered no |
+| 2 | Incorrect use: invalid name, mode that does not exist, no terminal… |
+| 3 | The machine is not ready. Run `hdock setup` |
+| 130 | Cancelled with Ctrl+C |

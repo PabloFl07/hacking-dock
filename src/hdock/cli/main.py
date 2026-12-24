@@ -1,0 +1,587 @@
+"""CLI entry point."""
+
+import os
+import sys
+import traceback
+from collections import deque
+from datetime import timedelta
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from hdock.constants import APP_NAME, MAX_IMAGE_AGE_DAYS
+from hdock.core import engagements, host, images, paths, workspaces
+from hdock.core.engagements import ActionResult, EngagementStatus, State
+from hdock.core.errors import HdockError, HostError, PodmanError, UsageError
+from hdock.core.host import CheckResult, Fix, Status
+from hdock.core.workspaces import Workspace
+
+app = typer.Typer(
+    help="Containerized environments for security engagements.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+
+# `hdock --help` groups.
+_PREPARATION = "Setup"
+_DAILY = "Daily use"
+_CLEANUP = "Closing and cleanup"
+
+
+def _examples(*commands: str) -> str:
+    """Text at the end of the help. Each example is its own paragraph, to get its own line."""
+    title = "Example:"
+    if len(commands) > 1:
+        title = "Examples:"
+    return "\n\n".join([title, *(APP_NAME + " " + command for command in commands)])
+
+
+EngagementId = Annotated[str, typer.Argument(metavar="ID", help="Engagement identifier.")]
+
+# Build lines shown when it fails.
+_FAILURE_LINES = 30
+_DATE_FORMAT = "%Y-%m-%d %H:%M"
+# Symbol, color, and singular and plural name of each `setup` result.
+_STATUS_STYLES = {
+    Status.OK: ("✔", typer.colors.GREEN, "ok", "ok"),
+    Status.MISSING: ("✘", typer.colors.RED, "missing", "missing"),
+    Status.WARNING: ("!", typer.colors.YELLOW, "warning", "warnings"),
+    Status.UNKNOWN: ("?", typer.colors.CYAN, "not checked", "not checked"),
+}
+
+_debug = False
+
+
+def main() -> None:
+    """Runs the CLI and turns errors into a message and an exit code."""
+    try:
+        app(prog_name=APP_NAME)
+    except HdockError as error:
+        _fail(str(error), error.exit_code)
+    except Exception as error:
+        _fail(
+            "Unexpected error: {!r}\nTo see the details, run the command again as: "
+            "{} --debug …".format(error, APP_NAME),
+            HdockError.exit_code,
+        )
+
+
+def _fail(message: str, exit_code: int) -> None:
+    if _debug:
+        traceback.print_exc()
+    typer.echo("Error: " + message, err=True)
+    sys.exit(exit_code)
+
+
+@app.callback()
+def _global_options(
+    debug: Annotated[
+        bool, typer.Option("--debug", help="Show the Python traceback if there is an error.")
+    ] = False,
+) -> None:
+    global _debug
+    _debug = debug
+
+
+@app.command(rich_help_panel=_PREPARATION, epilog=_examples("setup", "setup --check"))
+def setup(
+    check: Annotated[
+        bool, typer.Option("--check", help="Only report: ask nothing and change nothing.")
+    ] = False,
+) -> None:
+    """Check the host and offer fixes.
+
+    Shows the commands of each fix and asks for confirmation before running them.
+
+    Exits with 3 if something essential is missing.
+    """
+    results = host.check()
+    typer.secho("Host status\n", bold=True)
+    _show_checks(results, with_fixes=check)
+    _show_summary(results)
+    if not check:
+        results = _offer_fixes(results)
+    elif host.next_fix(results, set()) is not None:
+        typer.echo("To apply the fixes (→): {} setup".format(APP_NAME))
+    if not host.is_ready(results):
+        raise HostError("The host is not ready. Something essential is missing.")
+    typer.secho("The host is ready.", fg=typer.colors.GREEN, bold=True)
+
+
+def _offer_fixes(results: list[CheckResult]) -> list[CheckResult]:
+    rejected = set()
+    fix = host.next_fix(results, rejected)
+    while fix is not None:
+        if not sys.stdin.isatty():
+            raise UsageError(
+                "There are fixes to confirm, which requires a terminal. "
+                "To see them: {} setup --check".format(APP_NAME)
+            )
+        _show_fix(fix)
+        if _confirm("Apply this fix?"):
+            previous = results
+            results = host.apply(fix)
+            _show_checks([result for result in results if result not in previous])
+        else:
+            rejected.add(fix.check)
+        fix = host.next_fix(results, rejected)
+    return results
+
+
+def _show_checks(results: list[CheckResult], with_fixes: bool = False) -> None:
+    width = max((len(result.name) for result in results), default=0)
+    home = str(Path.home()) + "/"
+    for result in results:
+        symbol, color, _, _ = _STATUS_STYLES[result.status]
+        mark = typer.style(symbol, fg=color, bold=True)
+        # Shortened only here: commands are shown with the exact path.
+        message = result.message.replace(home, "~/")
+        typer.echo("  {} {}  {}".format(mark, result.name.ljust(width), message))
+        if with_fixes and result.fix is not None:
+            for step in result.fix.steps:
+                typer.secho("      → " + step.command, fg=typer.colors.CYAN)
+            if result.fix.warning is not None:
+                typer.secho("      Warning: " + result.fix.warning, fg=typer.colors.YELLOW)
+
+
+def _show_summary(results: list[CheckResult]) -> None:
+    parts = []
+    for status, (_, color, singular, plural) in _STATUS_STYLES.items():
+        count = sum(result.status == status for result in results)
+        name = plural
+        if count == 1:
+            name = singular
+        if count > 0:
+            parts.append(typer.style("{} {}".format(count, name), fg=color))
+    typer.echo("\n  " + " · ".join(parts) + "\n")
+
+
+def _show_fix(fix: Fix) -> None:
+    typer.secho('Fix for "{}"'.format(fix.check), bold=True, err=True)
+    for step in fix.steps:
+        typer.secho("  → " + step.command, fg=typer.colors.CYAN, err=True)
+    if fix.warning is not None:
+        _warn(fix.warning)
+
+
+@app.command(rich_help_panel=_PREPARATION, epilog=_examples("build light", "build light --verbose"))
+def build(
+    modes: Annotated[
+        str, typer.Argument(metavar="MODES", help="One or more, separated by commas.")
+    ],
+    base_digest: Annotated[
+        str | None,
+        typer.Option(metavar="DIGEST", help="Digest of the Kali image to start from, sha256:…"),
+    ] = None,
+    cache: Annotated[
+        bool, typer.Option("--cache", help="Reuse earlier layers. For development only.")
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", help="Show all of Podman's output.")
+    ] = False,
+) -> None:
+    """Build an image with the tools of those modes.
+
+    Downloads today's versions, so it needs network access and takes a few minutes. Earlier
+    images, and the engagements that use them, do not change.
+    """
+    last_lines = deque(maxlen=_FAILURE_LINES)
+    on_line = last_lines.append
+    if verbose:
+        on_line = _show_progress
+    try:
+        image = images.build(modes.split(","), on_line, base_digest, cache, _show_step)
+    except PodmanError:
+        if not verbose:
+            for line in last_lines:
+                _show_progress(line)
+            _show_progress("To see the full output, run the command again with --verbose.")
+        raise
+    typer.echo("Tag:  " + image.tag)
+    typer.echo("ID:   " + image.id)
+    typer.echo("Size: " + _size(image))
+    typer.echo("Next step: {} create ID --modes {}".format(APP_NAME, ",".join(image.modes)))
+
+
+@app.command("images", rich_help_panel=_PREPARATION, epilog=_examples("images"))
+def list_images() -> None:
+    """List the images you have built, newest first.
+
+    Use the tag or the ID to choose one when creating an engagement.
+    """
+    found = images.list_all()
+    if not found:
+        typer.echo("There are no images. Build one with: {} build MODES".format(APP_NAME))
+        return
+    rows = [("TAG", "MODES", "CREATED", "SIZE", "ID")]
+    for image in found:
+        created = image.built_at.strftime(_DATE_FORMAT)
+        rows.append((image.tag, ",".join(image.modes), created, _size(image), image.short_id))
+    _show_table(rows)
+
+
+@app.command(rich_help_panel=_DAILY, epilog=_examples("create lab-demo --modes light"))
+def create(
+    engagement_id: EngagementId,
+    modes: Annotated[
+        str | None,
+        typer.Option("--modes", metavar="MODES", help="Use the newest image with those modes."),
+    ] = None,
+    image_reference: Annotated[
+        str | None,
+        typer.Option("--image", metavar="IMAGE", help="Use this image: its tag or its ID."),
+    ] = None,
+    description: Annotated[
+        str, typer.Option("--description", metavar="TEXT", help="Short description.")
+    ] = "",
+) -> None:
+    """Create an engagement: its working directory and its container, stopped.
+
+    Choose the image with --modes or --image. If anything fails, nothing is left half done.
+    """
+    paths.validate_engagement_id(engagement_id)
+    mode_list = None
+    if modes is not None:
+        mode_list = modes.split(",")
+    image = images.select(mode_list, image_reference)
+    if images.is_outdated(image):
+        _warn(
+            "image {} is more than {} days old. You can build a new one with: {} build {}".format(
+                image.tag, MAX_IMAGE_AGE_DAYS, APP_NAME, ",".join(image.modes)
+            )
+        )
+    engagement = engagements.create(engagement_id, image, description)
+    typer.echo("Engagement: " + engagement.id)
+    typer.echo("Image:      " + engagement.image_tag)
+    typer.echo("Workspace:  " + str(paths.workspace_dir(engagement.id)))
+
+
+@app.command(rich_help_panel=_DAILY, epilog=_examples("start lab-demo"))
+def start(engagement_id: EngagementId) -> None:
+    """Start the container of an engagement.
+
+    Does not open a shell. If it was already running, does nothing.
+    """
+    result = engagements.start(engagement_id)
+    _show_result(engagement_id, result, "running", "was already running")
+
+
+@app.command(rich_help_panel=_DAILY, epilog=_examples("shell lab-demo"))
+def shell(engagement_id: EngagementId) -> None:
+    """Open a shell in the container, starting it if it is stopped.
+
+    Your commands are logged. When you exit, the container keeps running.
+
+    Only what you save in /workspace is kept.
+    """
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise UsageError("The shell needs an interactive terminal, without redirections.")
+    running = engagements.open_shell(
+        engagement_id,
+        os.environ.get("TERM", ""),
+        os.environ.get("COLORTERM", ""),
+        lambda: typer.echo("{}: running".format(engagement_id), err=True),
+    )
+    if running:
+        typer.echo(
+            "Shell closed. The container of {0} is still running.\n"
+            "To stop it, and close all its shells: {1} stop {0}".format(engagement_id, APP_NAME)
+        )
+    else:
+        _warn("the session was cut off: the container is no longer running.")
+
+
+@app.command(rich_help_panel=_DAILY, epilog=_examples("stop lab-demo"))
+def stop(engagement_id: EngagementId) -> None:
+    """Stop the container of an engagement and close its shells.
+
+    Deletes nothing: you can start it again.
+    """
+    result = engagements.stop(engagement_id)
+    _show_result(engagement_id, result, "stopped", "was already stopped")
+
+
+@app.command(rich_help_panel=_DAILY, epilog=_examples("ls", "ls -s"))
+def ls(
+    size: Annotated[
+        bool,
+        typer.Option("-s", "--size", help="Add the size and last change of each one."),
+    ] = False,
+) -> None:
+    """List the engagements and their state.
+
+    With -s it takes longer, because it goes through all their files.
+    """
+    statuses = engagements.list_all()
+    _warn_foreign_dirs()
+    if not statuses:
+        typer.echo(
+            "There are no engagements. Create one with: {} create ID --modes MODES".format(APP_NAME)
+        )
+        return
+    header = ("ID", "STATE", "MODES", "IMAGE", "CREATED")
+    rows = [_row(status) for status in statuses]
+    if size:
+        header += ("SIZE", "LAST CHANGE")
+        rows = [row + _usage(status) for row, status in zip(rows, statuses, strict=True)]
+    _show_table([header, *rows])
+    for status in statuses:
+        if status.warning is not None:
+            _warn(status.warning)
+    _suggest_prune(sum(status.state == State.NO_CONTAINER for status in statuses))
+
+
+@app.command(
+    rich_help_panel=_CLEANUP,
+    epilog=_examples("archive lab-demo", "archive lab-demo --dest /media/usb"),
+)
+def archive(
+    engagement_id: EngagementId,
+    destination: Annotated[
+        Path | None,
+        typer.Option("--dest", metavar="DIR", help="Where to save it. Downloads by default."),
+    ] = None,
+) -> None:
+    """Save the data of an engagement to a zip and offer to delete the engagement.
+
+    Checks the zip before offering, and deletes nothing unless you confirm. It is not encrypted.
+
+    The container must be stopped.
+    """
+    _show_step("Archiving")
+    result = workspaces.archive(engagement_id, destination)
+    typer.echo("Archive: " + str(result.path))
+    typer.echo("SHA-256: " + result.sha256)
+    _warn("the archive is not encrypted.")
+    if result.skipped:
+        _warn("a zip cannot hold these items, so they are not in it: " + ", ".join(result.skipped))
+    if not _offer_deletion_after_archive(engagement_id):
+        typer.echo("The engagement is kept: " + str(paths.workspace_dir(engagement_id)))
+
+
+@app.command(rich_help_panel=_CLEANUP, epilog=_examples("rm lab-demo", "rm lab-demo --data"))
+def rm(
+    engagement_id: EngagementId,
+    data: Annotated[
+        bool,
+        typer.Option("--data", help="Also delete the data. You have to type the name."),
+    ] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Do not ask for confirmation. Not valid with --data.")
+    ] = False,
+) -> None:
+    """Delete the container of an engagement and keep its data.
+
+    Anything in the container outside /workspace is lost.
+
+    With --data, it also deletes the engagement's directory. This cannot be undone.
+    """
+    if data and yes:
+        raise UsageError(
+            "--yes is not valid with --data: to delete the data you have to type the name."
+        )
+    if data:
+        _require_terminal()
+        workspace = workspaces.check_deletable(engagement_id)
+        if workspace is not None:
+            if not _offer_deletion(workspace):
+                typer.echo("Cancelled: nothing was deleted.", err=True)
+                raise typer.Exit(1)
+            return
+        _warn("{} has no directory: only its container can be deleted.".format(engagement_id))
+    status = engagements.get_status(engagement_id)
+    if status.state != State.NO_CONTAINER and not yes:
+        _confirm_removal(engagement_id)
+    result = engagements.remove_container(engagement_id)
+    _show_result(engagement_id, result, "container deleted", "had no container already")
+    if status.state != State.NO_WORKSPACE:
+        typer.echo("The workspace is kept: " + str(paths.workspace_dir(engagement_id)))
+
+
+@app.command(rich_help_panel=_CLEANUP, epilog=_examples("prune"))
+def prune() -> None:
+    """Review the engagements without a container and offer to delete them.
+
+    They come one at a time, oldest first. To delete one you have to type its name; press Enter
+    to keep it.
+
+    Engagements that have a container are not touched.
+    """
+    _require_terminal()
+    deleted = 0
+    kept = 0
+    skipped = 0
+    for item in workspaces.list_all():
+        if item.has_container:
+            skipped += 1
+            continue
+        try:
+            workspace = workspaces.check_deletable(item.id)
+        except HdockError as error:
+            _warn(str(error))
+            kept += 1
+            continue
+        if workspace is not None and _offer_deletion(workspace):
+            deleted += 1
+        else:
+            kept += 1
+    typer.echo(
+        "Deleted: {}. Kept: {}. With a container, not reviewed: {}.".format(deleted, kept, skipped)
+    )
+
+
+def _require_terminal() -> None:
+    if not sys.stdin.isatty():
+        raise UsageError("Confirming requires a terminal, so nothing is deleted.")
+
+
+def _usage(status: EngagementStatus) -> tuple[str, str]:
+    if status.state == State.NO_WORKSPACE:
+        return "-", "-"
+    workspace = workspaces.describe(status)
+    return _bytes(workspace.size), _ago(workspace.idle)
+
+
+def _suggest_prune(count: int) -> None:
+    if count == 1:
+        text = "1 engagement without a container. To review it: {} prune".format(APP_NAME)
+    elif count > 1:
+        text = "{} engagements without a container. To review them: {} prune".format(
+            count, APP_NAME
+        )
+    else:
+        return
+    typer.echo(text, err=True)
+
+
+def _offer_deletion_after_archive(engagement_id: str) -> bool:
+    """Offers to delete what was just archived. If there is a container, asks twice."""
+    if not sys.stdin.isatty():
+        return False
+    try:
+        workspace = workspaces.check_deletable(engagement_id)
+    except HdockError as error:
+        _warn(str(error))
+        return False
+    if workspace is None:
+        return False
+    if workspace.has_container and not _confirm("Also delete the engagement and its container?"):
+        return False
+    return _offer_deletion(workspace)
+
+
+def _offer_deletion(workspace: Workspace) -> bool:
+    """Shows what would be lost and deletes it if the user types the exact name."""
+    typer.secho("\n" + workspace.id, bold=True, err=True)
+    typer.echo("  Created:     " + _ago(workspace.age), err=True)
+    typer.echo("  Last change: " + _ago(workspace.idle), err=True)
+    typer.echo(
+        "  Contents:    {} files, {}".format(workspace.files, _bytes(workspace.size)), err=True
+    )
+    typer.echo("  Directory:   " + str(workspace.path), err=True)
+    if workspace.has_container:
+        typer.echo("  Container:   " + workspace.state.value, err=True)
+        _warn("anything in the container outside /workspace is lost too.")
+    _warn("all its contents will be deleted, and this cannot be undone.")
+    question = "To delete it, type its name; to keep it, press Enter:"
+    if _ask(question) != workspace.id:
+        return False
+    workspaces.delete(workspace.id)
+    typer.echo("{}: engagement deleted".format(workspace.id))
+    return True
+
+
+def _ago(elapsed: timedelta | None) -> str:
+    if elapsed is None:
+        return "-"
+    minutes = int(elapsed.total_seconds() // 60)
+    for size, singular, plural in ((1440, "day", "days"), (60, "hour", "hours")):
+        count = minutes // size
+        if count == 1:
+            return "1 {} ago".format(singular)
+        if count > 1:
+            return "{} {} ago".format(count, plural)
+    return "less than 1 hour ago"
+
+
+def _bytes(size: int) -> str:
+    for unit, name in ((10**9, "GB"), (10**6, "MB"), (10**3, "KB")):
+        if size >= unit:
+            return "{:.1f} {}".format(size / unit, name)
+    return "{} B".format(size)
+
+
+def _confirm_removal(engagement_id: str) -> None:
+    if not sys.stdin.isatty():
+        raise UsageError("Confirming requires a terminal. Add --yes to delete it.")
+    _warn("anything in the container outside /workspace will be lost.")
+    if not _confirm("Delete the container of {}?".format(engagement_id)):
+        typer.echo("Cancelled: nothing was deleted.", err=True)
+        raise typer.Exit(1)
+
+
+def _confirm(question: str) -> bool:
+    return _ask(question + " [y/N]").strip().lower() in ("y", "yes")
+
+
+def _ask(question: str) -> str:
+    typer.echo(question + " ", err=True, nl=False)
+    try:
+        return input()
+    except EOFError:
+        return ""
+
+
+def _show_table(rows: list[tuple[str, ...]]) -> None:
+    widths = [max(len(value) for value in column) for column in zip(*rows, strict=True)]
+    for row in rows:
+        cells = [value.ljust(width) for value, width in zip(row, widths, strict=True)]
+        typer.echo("  ".join(cells).rstrip())
+
+
+def _size(image: images.Image) -> str:
+    return "{:.0f} MB".format(image.size / 1_000_000)
+
+
+def _row(status: EngagementStatus) -> tuple[str, str, str, str, str]:
+    modes = ",".join(status.modes)
+    if not modes:
+        modes = "-"
+    image = "-"
+    created = "-"
+    if status.engagement is not None:
+        image = status.engagement.image_tag
+    if status.created_at is not None:
+        created = status.created_at.strftime(_DATE_FORMAT)
+    return status.id, status.state.value, modes, image, created
+
+
+def _show_result(engagement_id: str, result: ActionResult, done: str, unchanged: str) -> None:
+    if result.changed:
+        typer.echo("{}: {}".format(engagement_id, done))
+    else:
+        typer.echo("{}: {}".format(engagement_id, unchanged))
+    if result.warning is not None:
+        _warn(result.warning)
+
+
+def _warn_foreign_dirs() -> None:
+    for foreign in engagements.foreign_dirs():
+        _warn(
+            "{} is not an {} workspace ({}), so it is ignored.".format(
+                foreign.path.name, APP_NAME, foreign.reason
+            )
+        )
+
+
+def _warn(message: str) -> None:
+    typer.echo("Warning: " + message, err=True)
+
+
+def _show_step(name: str) -> None:
+    typer.echo(name + "…", err=True)
+
+
+def _show_progress(line: str) -> None:
+    typer.echo(line, err=True)

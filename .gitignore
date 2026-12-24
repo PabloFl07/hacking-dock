@@ -1,0 +1,28 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+docs/drafts/
+
+# Tool caches
+.ruff_cache/
+.pytest_cache/
+
+# Engagement data: never in the repo
+workspaces/
+*.engagement/
+evidence/
+secrets/
+
+# Secrets and keys
+.env
+*.age
+*.key
+*.ovpn

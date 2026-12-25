@@ -6,7 +6,7 @@ import shutil
 import stat
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from importlib import resources
@@ -19,7 +19,7 @@ from hdock.core import journal, metadata, paths, podman, scope
 from hdock.core.documents import Problem
 from hdock.core.errors import HdockError, JournalError, PodmanError
 from hdock.core.images import Image
-from hdock.core.metadata import Engagement, Kind
+from hdock.core.metadata import AuditDetails, Engagement, Kind
 from hdock.core.scope import Scope
 
 _MARKER_NAME = "." + constants.APP_NAME
@@ -81,10 +81,23 @@ class Validation:
     the warnings do not.
     """
 
+    workspace: Path
     engagement: Engagement | None
     scope: Scope | None
     problems: tuple[Problem, ...]
     warnings: tuple[Problem, ...]
+
+    @property
+    def summary(self) -> str:
+        """The problems, one per line, under the path of the file to edit."""
+        lines = []
+        file = None
+        for problem in self.problems:
+            if problem.file != file:
+                file = problem.file
+                lines.append(str(self.workspace / file))
+            lines.append("  " + str(problem))
+        return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -132,8 +145,23 @@ class _Found:
         )
 
 
-def create(engagement_id: str, image: Image, description: str = "") -> Engagement:
-    """Creates the workspace and the container, stopped. If anything fails, leaves neither."""
+def check_available(engagement_id: str) -> None:
+    """Raises `HdockError` if the id is taken, to know it before asking for anything else."""
+    _check_available(engagement_id, paths.workspace_dir(engagement_id))
+
+
+def create(
+    engagement_id: str,
+    image: Image,
+    description: str = "",
+    audit: AuditDetails | None = None,
+    scope_content: bytes | None = None,
+) -> Engagement:
+    """Creates the workspace and the container, stopped. If anything fails, leaves neither.
+
+    Without `audit` it is a lab. `scope_content` comes from `scope.read_prepared`; without it,
+    the scope is an empty template.
+    """
     workspace = paths.workspace_dir(engagement_id)
     settings = paths.load_settings()
     for directory in (settings.workspaces_dir, settings.shared_dir):
@@ -153,13 +181,22 @@ def create(engagement_id: str, image: Image, description: str = "") -> Engagemen
         base_digest=image.base_digest,
         image_built_at=image.built_at,
     )
+    if audit is not None:
+        engagement = replace(
+            engagement,
+            kind=Kind.AUDIT,
+            client=audit.client,
+            start=audit.start,
+            expected_end=audit.expected_end,
+            authorization=audit.authorization,
+        )
     marker = _Marker(str(uuid.uuid4()), engagement.created_at)
     paths.ensure_base_dirs()
     with TemporaryDirectory(prefix=constants.APP_NAME + "-create-") as directory:
         id_file = Path(directory) / "container-id"
         temporary = _make_temporary(settings.workspaces_dir)
         try:
-            _fill_workspace(temporary, engagement)
+            _fill_workspace(temporary, engagement, scope_content)
             _write_marker(temporary, engagement_id, marker)
             temporary.rename(workspace)
             _create_container(engagement, marker, workspace, settings.shared_dir, id_file)
@@ -219,11 +256,15 @@ def validate(engagement_id: str) -> Validation:
 
     Raises `HdockError` if there is no workspace.
     """
-    found = _find(engagement_id)
+    return _validate(_find(engagement_id))
+
+
+def _validate(found: _Found) -> Validation:
     _check_workspace(found)
     loaded = metadata.load(found.path)
     loaded_scope, report = scope.load(found.path, audit=loaded.kind == Kind.AUDIT)
     return Validation(
+        workspace=found.path,
         engagement=loaded.engagement,
         scope=loaded_scope,
         problems=(*loaded.report.problems, *report.problems),
@@ -232,14 +273,24 @@ def validate(engagement_id: str) -> Validation:
 
 
 def start(engagement_id: str) -> ActionResult:
+    """Starts the container, if both files of the engagement are complete and valid.
+
+    Outside the dates of the engagement it only warns.
+    """
+    result, _ = _start(engagement_id)
+    return result
+
+
+def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
+    """The result, and what the log has to say about the moment it is done."""
     found = _find(engagement_id)
     _check_workspace(found)
     if found.container is None:
         raise _no_container(engagement_id)
-    if metadata.read(found.path).kind == Kind.AUDIT:
+    validation = _validate(found)
+    if validation.problems:
         raise HdockError(
-            "{} is an audit, and {} cannot start audits yet: it would not check the "
-            "authorization.".format(engagement_id, constants.APP_NAME)
+            "{} is not ready. Fix this first:\n{}".format(engagement_id, validation.summary)
         )
     if not found.matches:
         raise HdockError(
@@ -249,9 +300,24 @@ def start(engagement_id: str) -> ActionResult:
             )
         )
     _check_mount(found.container, found.path)
+    warning, detail = _check_dates(validation.engagement)
     if found.container.state == "running":
-        return ActionResult(changed=False)
-    return _perform(found, "start", podman.start_container)
+        return ActionResult(changed=False, warning=warning), detail
+    result = _perform(found, "start", podman.start_container, detail)
+    return replace(result, warning=warning), detail
+
+
+def _check_dates(engagement: Engagement) -> tuple[str | None, dict[str, Any]]:
+    """A warning, and the detail for the log, if today is not a day of the engagement."""
+    today = _now().date()
+    if engagement.start is not None and today < engagement.start:
+        text = "it does not begin until {}".format(engagement.start)
+    elif engagement.expected_end is not None and today > engagement.expected_end:
+        text = "it was expected to end on {}".format(engagement.expected_end)
+    else:
+        return None, {}
+    dates = "{}/{}".format(engagement.start, engagement.expected_end)
+    return "{}: {}.".format(engagement.id, text), {"outside_dates": dates}
 
 
 def stop(engagement_id: str) -> ActionResult:
@@ -280,16 +346,19 @@ def discard_container(engagement_id: str) -> None:
 
 
 def open_shell(
-    engagement_id: str, terminal: str, color_support: str, on_start: Callable[[], None]
+    engagement_id: str,
+    terminal: str,
+    color_support: str,
+    on_ready: Callable[[ActionResult], None],
 ) -> bool:
     """Opens zsh in the user's terminal and waits for it to finish.
 
     `terminal` and `color_support` are the host's `TERM` and `COLORTERM`, empty if not set.
-    `on_start` is called if the container had to be started. Returns False if the container is
-    no longer running at the end.
+    `on_ready` is called before opening it, with the result of starting the container. Returns
+    False if the container is no longer running at the end.
     """
-    if start(engagement_id).changed:
-        on_start()
+    result, dates = _start(engagement_id)
+    on_ready(result)
     found = _find(engagement_id)
     if not found.matches:
         raise HdockError("Engagement {} changed while it was being opened.".format(engagement_id))
@@ -304,7 +373,7 @@ def open_shell(
 
     detail = {"session": session}
     try:
-        journal.record(workspace, "shell_open", "ok", detail)
+        journal.record(workspace, "shell_open", "ok", {**detail, **dates})
     except JournalError as error:
         raise JournalError(
             "The shell was not opened, because it would not be logged.\n" + str(error)
@@ -398,13 +467,15 @@ def _make_temporary(workspaces_dir: Path) -> Path:
         raise HdockError("Cannot write to {}: {}".format(workspaces_dir, error.strerror)) from error
 
 
-def _fill_workspace(directory: Path, engagement: Engagement) -> None:
+def _fill_workspace(directory: Path, engagement: Engagement, scope_content: bytes | None) -> None:
     for name in _DIRECTORIES:
         (directory / name).mkdir(mode=0o700)
     with resources.as_file(resources.files("hdock") / "resources" / "workspace") as template:
         for file in template.rglob("*"):
             if file.is_file():
                 shutil.copyfile(file, directory / file.relative_to(template))
+    if scope_content is not None:
+        (directory / scope.FILE_NAME).write_bytes(scope_content)
     metadata.write(directory, engagement)
 
 
@@ -622,7 +693,12 @@ def _check_mount(container: _Container, workspace: Path) -> None:
         )
 
 
-def _perform(found: _Found, action: str, operation: Callable[[str], None]) -> ActionResult:
+def _perform(
+    found: _Found,
+    action: str,
+    operation: Callable[[str], None],
+    detail: dict[str, Any] | None = None,
+) -> ActionResult:
     """Runs an action on the container and logs it, even if it fails.
 
     Writes to the workspace only if it is the container's own.
@@ -638,7 +714,7 @@ def _perform(found: _Found, action: str, operation: Callable[[str], None]) -> Ac
         if found.marker is not None or found.foreign is not None:
             reason = "The directory {} is not the container's".format(found.path)
         return ActionResult(changed=True, warning="{}: the action is not logged.".format(reason))
-    _record_done(found.path, action, {})
+    _record_done(found.path, action, detail or {})
     return ActionResult(changed=True)
 
 

@@ -10,8 +10,9 @@ from enum import StrEnum
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from hdock.core import documents
+from hdock.core import documents, paths
 from hdock.core.documents import Report, Table, shown
+from hdock.core.errors import HdockError
 
 FILE_NAME = "scope.yaml"
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -74,20 +75,28 @@ def load(workspace: Path, audit: bool) -> tuple[Scope | None, Report]:
     table = documents.load(workspace / FILE_NAME, _SCHEMA_VERSION, report)
     if table is None:
         return None, report
-    _reject_unknown(table, _KEYS, report)
-    targets = _targets(table, "targets", report)
-    excluded = _targets(table, "excluded", report)
-    _check_exclusions(targets, excluded, report)
-    window = _window(table.table("window"), audit, report)
-    restrictions = table.texts("restrictions")
-    if not table.entries("targets"):
-        if audit:
-            report.problem("targets", "must have at least one target in an audit")
-        else:
-            report.warn("targets", "is empty: nothing says what may be tested")
+    return _scope(table, audit, report), report
+
+
+def read_prepared(file: Path) -> bytes:
+    """A scope written by the user somewhere else, to be copied as it is.
+
+    Something may be missing, but nothing can be wrong: it raises `HdockError` with everything.
+    """
+    try:
+        content = documents.read_bytes(paths.user_file(file))
+        fields = documents.parse(content)
+    except HdockError as error:
+        raise HdockError("Cannot use {}: {}".format(file, error)) from error
+    report = Report(FILE_NAME)
+    table = documents.versioned(fields, _SCHEMA_VERSION, report)
+    if table is not None:
+        _scope(table, False, report)
     if report.problems:
-        return None, report
-    return Scope(tuple(targets.values()), tuple(excluded.values()), window, restrictions), report
+        lines = ["Cannot use {} until this is fixed:".format(file)]
+        lines.extend("  " + str(problem) for problem in report.problems)
+        raise HdockError("\n".join(lines))
+    return content
 
 
 def is_ip(value: str) -> bool:
@@ -100,6 +109,23 @@ def is_ip(value: str) -> bool:
 
 def is_mac(value: str) -> bool:
     return _MAC.fullmatch(value) is not None
+
+
+def _scope(table: Table, audit: bool, report: Report) -> Scope | None:
+    _reject_unknown(table, _KEYS, report)
+    targets = _targets(table, "targets", report)
+    excluded = _targets(table, "excluded", report)
+    _check_exclusions(targets, excluded, report)
+    window = _window(table.table("window"), audit, report)
+    restrictions = table.texts("restrictions")
+    if not table.entries("targets"):
+        if audit:
+            report.problem("targets", "must have at least one target in an audit")
+        else:
+            report.warn("targets", "is empty: nothing says what may be tested")
+    if report.problems:
+        return None
+    return Scope(tuple(targets.values()), tuple(excluded.values()), window, restrictions)
 
 
 def _reject_unknown(table: Table, known: tuple[str, ...], report: Report) -> None:

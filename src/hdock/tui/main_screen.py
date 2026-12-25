@@ -697,7 +697,7 @@ class MainScreen(Screen[None]):
                     engagement_id,
                     os.environ.get("TERM", ""),
                     os.environ.get("COLORTERM", ""),
-                    lambda: _write("{}: running".format(engagement_id)),
+                    lambda result: _write_ready(engagement_id, result),
                 )
             except HdockError as error:
                 problem = str(error)
@@ -920,6 +920,14 @@ def _unexpected(error: Exception) -> HdockError:
 def _write(text: str) -> None:
     """On the terminal itself, while the interface is not on it."""
     print(text, file=sys.stderr, flush=True)
+
+
+def _write_ready(engagement_id: str, result: ActionResult) -> None:
+    """The same as the CLI: the shell is about to take the terminal."""
+    if result.changed:
+        _write("{}: running".format(engagement_id))
+    if result.warning is not None:
+        _write("Warning: " + result.warning)
 
 
 def _write_archive(archive: Archive) -> None:

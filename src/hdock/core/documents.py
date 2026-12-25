@@ -179,6 +179,11 @@ def load(file: Path, version: int, report: Report) -> Table | None:
     except HdockError as error:
         report.problem("", str(error))
         return None
+    return versioned(content, version, report)
+
+
+def versioned(content: dict[Any, Any], version: int, report: Report) -> Table | None:
+    """What was read, ready to be checked. None if it is of another version."""
     table = Table(content, "", report)
     found = content.get("schema_version")
     # isinstance will not do: True is also an int.
@@ -191,14 +196,23 @@ def load(file: Path, version: int, report: Report) -> Table | None:
 
 def read(file: Path) -> dict[Any, Any]:
     """Raises `HdockError` if it is not a regular file with a YAML mapping."""
+    return parse(read_bytes(file))
+
+
+def read_bytes(file: Path) -> bytes:
+    """Raises `HdockError` if it is not a regular file."""
     try:
-        content = _read_regular(file)
+        return _read_regular(file)
     except FileNotFoundError as error:
         raise HdockError("it is missing") from error
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise HdockError("it is a link, not a regular file") from error
         raise HdockError("it cannot be read: {}".format(error.strerror)) from error
+
+
+def parse(content: bytes) -> dict[Any, Any]:
+    """Raises `HdockError` if it is not a YAML mapping."""
     loader = None
     try:
         # It decodes the start of the file on being created.

@@ -51,7 +51,11 @@ class _LateScreen[Result](ModalScreen[Result]):
 class _MessageScreen(ModalScreen[None]):
     """A text and a button to close it. The text can be selected, to copy the commands in it."""
 
-    BINDINGS = [Binding("escape", "dismiss(None)")]
+    BINDINGS = [
+        Binding("escape", "dismiss(None)"),
+        Binding("up", "scroll(-1)"),
+        Binding("down", "scroll(1)"),
+    ]
 
     def __init__(self, title: str, message: str, classes: str = "") -> None:
         super().__init__()
@@ -66,6 +70,10 @@ class _MessageScreen(ModalScreen[None]):
                 yield Static(message, id="message", markup=False)
             with Horizontal(classes="buttons"):
                 yield Button("Close", id="close")
+
+    def action_scroll(self, lines: int) -> None:
+        """The button has the focus, so the text does not get the keys."""
+        self.query_one(VerticalScroll).scroll_relative(y=lines, animate=False)
 
     @on(Button.Pressed, "#close")
     def _close(self) -> None:

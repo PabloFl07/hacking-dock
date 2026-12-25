@@ -76,6 +76,8 @@ class FakeCore:
         self.skipped = ()
         # Function that runs in place of the shell.
         self.shell = lambda: True
+        # What starting the container gave before the shell.
+        self.ready = ActionResult(changed=False)
 
     def list_engagements(self):
         self.reads += 1
@@ -123,7 +125,8 @@ class FakeCore:
     def remove_container(self, engagement_id):
         return self._act("remove_container", engagement_id, State.NO_CONTAINER)
 
-    def open_shell(self, engagement_id, terminal, color_support, on_start):
+    def open_shell(self, engagement_id, terminal, color_support, on_ready):
+        on_ready(self.ready)
         self.calls.append(("shell", engagement_id, terminal, color_support))
         running = self.shell()
         self._change(engagement_id, State.RUNNING)
@@ -567,6 +570,59 @@ def test_failed_refresh_is_shown_once(core):
         assert isinstance(terminal.app.screen, ErrorScreen)
 
     use(scenario)
+
+
+def test_error_longer_than_the_terminal_can_be_read_whole(core):
+    """The arrows move an error that does not fit.
+
+    Case: an audit without its data lists more problems than lines, and the last ones are never
+        seen without a mouse.
+    Affects: tui.dialogs.ErrorScreen
+    How: an error of thirty lines at 80x24, and the down and up arrows.
+    """
+    core.action_error = HdockError("\n".join("problem {}.".format(n) for n in range(1, 31)))
+
+    async def scenario(terminal):
+        terminal.main.query_one("#engagements").select("lab-web")
+        await terminal.press("s")
+        assert "problem 1." in terminal.text
+        assert "problem 30." not in terminal.text
+        await terminal.press(*["down"] * 20)
+        assert "problem 30." in terminal.text
+        assert "Close" in terminal.text
+        await terminal.press(*["up"] * 20)
+        assert "problem 1." in terminal.text
+
+    use(scenario, NARROW)
+
+
+def test_shell_warns_before_opening(core, monkeypatch):
+    """What `core` warns about is written before the shell takes the terminal.
+
+    Case: working outside the agreed dates from the TUI, without knowing it.
+    Affects: tui.main_screen.MainScreen.action_shell
+    How: a stopped engagement whose start comes with a warning.
+    """
+    core.ready = ActionResult(changed=True, warning="lab-web: it does not begin until 2027-01-11.")
+    written = []
+    before = []
+    monkeypatch.setattr(main_screen, "_write", written.append)
+
+    def shell():
+        before.extend(written)
+        return True
+
+    core.shell = shell
+
+    async def scenario(terminal):
+        terminal.main.query_one("#engagements").select("lab-web")
+        await terminal.press("enter")
+
+    use(scenario)
+    assert before == [
+        "lab-web: running",
+        "Warning: lab-web: it does not begin until 2027-01-11.",
+    ]
 
 
 def test_long_error_fits_the_smallest_terminal(core):

@@ -1,6 +1,6 @@
 # User manual
 
-> ⚠️ **`hdock` is not yet suitable for real engagements.** It does not check authorization or scope, and data is stored unencrypted. Use it only with labs and machines of your own.
+> ⚠️ **`hdock` is not yet suitable for real engagements.** It does not check what you test against the scope, and data is stored unencrypted. Use it only with labs and machines of your own.
 
 1. [Concepts](#1-concepts)
 2. [Install, update and uninstall](#2-install-update-and-uninstall)
@@ -94,6 +94,23 @@ hdock create lab-demo --modes light --description "Test lab"
 - The name has 3 to 40 characters: unaccented lowercase letters, digits and hyphens, with no hyphen at the start or the end.
 - `--modes` uses the newest image with those modes. To choose another one, use `--image` with its tag or its ID: `--image light-2026.12.23` or `--image abaec777292a`.
 - The container stays stopped until you open a shell. If anything fails, nothing is left half done.
+- `--scope FILE` copies a `scope.yaml` that you have already prepared. If there is any mistake in it, nothing is created.
+
+`start` and `shell` check `engagement.yaml` and `scope.yaml`, and refuse if there is anything wrong. They list everything to fix at once.
+
+### Create an audit
+
+```bash
+hdock create acme-web --modes light --type audit --authorization signed.pdf --scope scope.yaml
+```
+
+It asks for the client, the dates, who signs the authorization and an emergency contact.
+
+- **Press `Enter` to leave anything empty.** To fill it in later, edit `engagement.yaml`: every field is already there. Until it is complete, the audit does not start.
+- **The signed document is not copied.** Only its name and its SHA-256 are stored. If you get it later, calculate it with `sha256sum`.
+- **The scope needs** at least one target, and the days, hours and time zone of the window.
+- Before the start date, or after the expected end, `start` and `shell` warn you and log it, but go on.
+- Without a terminal it asks nothing, and leaves empty whatever is missing.
 
 ### Open a shell
 
@@ -193,7 +210,7 @@ Each engagement contains:
 |---|---|
 | `.hdock` | Identifies the directory as `hdock`'s. Do not change or delete it |
 | `engagement.yaml` | Name, description, date and the exact image it uses |
-| `scope.yaml` | What may be tested, what may not, and when. For now `hdock` creates it empty and does not use it |
+| `scope.yaml` | What may be tested, what may not, and when. It starts empty, with examples |
 | `notes/` | Your notes. In `findings/` there is a template to copy |
 | `evidence/` | Screenshots, tool output and files |
 | `logs/history/commands.jsonl` | The shell commands |
@@ -323,7 +340,8 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock setup [--check]` | Checks your machine and offers fixes |
 | `hdock build MODES [--verbose] [--base-digest D] [--cache]` | Builds an image |
 | `hdock images` | Lists the images |
-| `hdock create ID [--modes M] [--image I] [--description T]` | Creates an engagement. Needs `--modes` or `--image` |
+| `hdock create ID [--modes M] [--image I] [--description T] [--scope F]` | Creates an engagement. Needs `--modes` or `--image` |
+| `hdock create ID --type audit [--authorization F] …` | Creates an audit, asking for its data |
 | `hdock start ID` | Starts the container |
 | `hdock shell ID` | Opens a shell. Starts the container if needed |
 | `hdock stop ID` | Stops the container and closes its shells |

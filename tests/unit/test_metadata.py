@@ -197,7 +197,7 @@ def test_writing_keeps_what_hdock_does_not_know(workspace, check):
     content = yaml.safe_load((workspace / "engagement.yaml").read_text(encoding="utf-8"))
     assert content["ticket"] == "A-1"
     assert content["dates"]["review"] == "2027-01-20"
-    assert content["source"] == {"vpn": "yes"}
+    assert content["source"] == {"ips": [], "macs": [], "vpn": "yes"}
 
 
 def test_damaged_file_is_not_overwritten(workspace, check):

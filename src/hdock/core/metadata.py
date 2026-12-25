@@ -1,5 +1,6 @@
 """`engagement.yaml`: what an engagement is, who authorizes it and with which image it is done."""
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -56,6 +57,16 @@ class Authorization:
     sha256: str | None = None
     signer: str | None = None
     emergency_contact: str | None = None
+
+
+@dataclass(frozen=True)
+class AuditDetails:
+    """What an audit has and a lab does not. Whatever is not known yet is None."""
+
+    client: str | None = None
+    start: date | None = None
+    expected_end: date | None = None
+    authorization: Authorization = Authorization()
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,30 @@ def write(workspace: Path, engagement: Engagement) -> None:
             raise HdockError("{} was not changed: {}".format(file, error)) from error
         _keep_unknown(previous, content)
     documents.write(file, content)
+
+
+def identify_document(file: Path) -> Authorization:
+    """Name and SHA-256 of the signed document, which is not copied anywhere."""
+    path = paths.user_file(file)
+    if not path.is_file():
+        raise HdockError("There is no file {}".format(file))
+    try:
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+    except OSError as error:
+        raise HdockError("Cannot read {}: {}".format(file, error.strerror)) from error
+    return Authorization(document=path.name, sha256=digest)
+
+
+def parse_day(text: str, not_before: date | None = None) -> date:
+    """Raises `UsageError` if it is not a date, or is before `not_before`."""
+    try:
+        day = date.fromisoformat(text)
+    except ValueError as error:
+        raise UsageError("Write the date like 2027-01-31, not {}".format(shown(text))) from error
+    if not_before is not None and day < not_before:
+        raise UsageError("{} is before {}".format(day, not_before))
+    return day
 
 
 def _engagement(table: Table, expected_id: str, kind: Kind, report: Report) -> Engagement | None:
@@ -237,7 +272,7 @@ def _choice[Choice: StrEnum](
 
 
 def _to_yaml(engagement: Engagement) -> dict[str, Any]:
-    """Without the fields that have no value."""
+    """An audit has every field, so that the user can fill in the empty ones. A lab does not."""
     closed_at = engagement.closed_at
     if closed_at is not None:
         closed_at = closed_at.isoformat()
@@ -270,6 +305,8 @@ def _to_yaml(engagement: Engagement) -> dict[str, Any]:
         },
         "status": engagement.status.value,
     }
+    if engagement.kind == Kind.AUDIT:
+        return content
     for key in _TABLES:
         content[key] = _without_empty(content[key])
     return _without_empty(content)

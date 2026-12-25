@@ -4,16 +4,19 @@ import os
 import sys
 import traceback
 from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from hdock.constants import APP_NAME, MAX_IMAGE_AGE_DAYS
-from hdock.core import engagements, host, images, paths, workspaces
+from hdock.core import engagements, host, images, metadata, paths, scope, workspaces
 from hdock.core.engagements import ActionResult, EngagementStatus, State
 from hdock.core.errors import HdockError, HostError, PodmanError, UsageError
 from hdock.core.host import CheckResult, Fix, Status
+from hdock.core.metadata import AuditDetails, Authorization, Kind
 from hdock.core.workspaces import Workspace
 from hdock.text import DATE_FORMAT, ago, file_size, image_size
 
@@ -234,12 +237,32 @@ def create(
     description: Annotated[
         str, typer.Option("--description", metavar="TEXT", help="Short description.")
     ] = "",
+    kind: Annotated[
+        Kind, typer.Option("--type", help="An audit needs an authorization and a scope to start.")
+    ] = Kind.LAB,
+    authorization: Annotated[
+        Path | None,
+        typer.Option(
+            "--authorization",
+            metavar="FILE",
+            help="Signed document of an audit. Only its name and SHA-256 are stored.",
+        ),
+    ] = None,
+    scope_file: Annotated[
+        Path | None,
+        typer.Option("--scope", metavar="FILE", help="Copy this scope.yaml, if it is valid."),
+    ] = None,
 ) -> None:
     """Create an engagement: its working directory and its container, stopped.
 
     Choose the image with --modes or --image. If anything fails, nothing is left half done.
+
+    With --type audit it asks for the client, the dates and the authorization. You can leave
+    anything empty and fill it in later, but it will not start until it is complete.
     """
     paths.validate_engagement_id(engagement_id)
+    if authorization is not None and kind != Kind.AUDIT:
+        raise UsageError("--authorization is only for audits. Add --type audit.")
     mode_list = None
     if modes is not None:
         mode_list = modes.split(",")
@@ -250,10 +273,26 @@ def create(
                 image.tag, MAX_IMAGE_AGE_DAYS, APP_NAME, ",".join(image.modes)
             )
         )
-    engagement = engagements.create(engagement_id, image, description)
+    scope_content = None
+    if scope_file is not None:
+        scope_content = scope.read_prepared(scope_file)
+    audit = None
+    if kind == Kind.AUDIT:
+        document = Authorization()
+        if authorization is not None:
+            document = metadata.identify_document(authorization)
+        audit = AuditDetails(authorization=document)
+        if sys.stdin.isatty():
+            engagements.check_available(engagement_id)
+            audit = _ask_audit_details(document)
+    engagement = engagements.create(engagement_id, image, description, audit, scope_content)
     typer.echo("Engagement: " + engagement.id)
     typer.echo("Image:      " + engagement.image_tag)
     typer.echo("Workspace:  " + str(paths.workspace_dir(engagement.id)))
+    if audit is not None:
+        validation = engagements.validate(engagement.id)
+        if validation.problems:
+            _warn("it will not start until this is complete:\n" + validation.summary)
 
 
 @app.command(rich_help_panel=_DAILY, epilog=_examples("start lab-demo"))
@@ -280,7 +319,7 @@ def shell(engagement_id: EngagementId) -> None:
         engagement_id,
         os.environ.get("TERM", ""),
         os.environ.get("COLORTERM", ""),
-        lambda: typer.echo("{}: running".format(engagement_id), err=True),
+        lambda result: _show_ready(engagement_id, result),
     )
     if running:
         typer.echo(
@@ -444,6 +483,51 @@ def prune() -> None:
     typer.echo(
         "Deleted: {}. Kept: {}. With a container, not reviewed: {}.".format(deleted, kept, skipped)
     )
+
+
+def _ask_audit_details(document: Authorization) -> AuditDetails:
+    """Asks for what an audit needs. The document only if it was not given."""
+    typer.echo("Press Enter to leave anything empty and fill it in later.", err=True)
+    client = _ask("Client:").strip() or None
+    start = _ask_until_valid("Start date (YYYY-MM-DD):", metadata.parse_day)
+    expected_end = _ask_until_valid(
+        "Expected end date (YYYY-MM-DD):",
+        lambda answer: metadata.parse_day(answer, not_before=start),
+    )
+    if document.document is None:
+        found = _ask_until_valid(
+            "Signed authorization (path of the file):",
+            lambda answer: metadata.identify_document(Path(answer)),
+        )
+        document = found or document
+    signer = _ask("Who signs it (name and position):").strip() or None
+    contact = _ask("Emergency contact (name and phone):").strip() or None
+    return AuditDetails(
+        client=client,
+        start=start,
+        expected_end=expected_end,
+        authorization=replace(document, signer=signer, emergency_contact=contact),
+    )
+
+
+def _ask_until_valid[Answer](question: str, parse: Callable[[str], Answer]) -> Answer | None:
+    """None if it is left empty."""
+    while True:
+        answer = _ask(question).strip()
+        if not answer:
+            return None
+        try:
+            return parse(answer)
+        except HdockError as error:
+            _warn(str(error))
+
+
+def _show_ready(engagement_id: str, result: ActionResult) -> None:
+    """Before a shell takes the terminal."""
+    if result.changed:
+        typer.echo("{}: running".format(engagement_id), err=True)
+    if result.warning is not None:
+        _warn(result.warning)
 
 
 def _require_terminal() -> None:

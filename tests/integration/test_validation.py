@@ -78,13 +78,13 @@ def test_problems_of_both_files_come_together(lab):
     [
         ({"schema_version": 1}, "schema_version must be 2"),
         ({"schema_version": 3}, "schema_version must be 2"),
-        ({"type": "audit"}, "cannot start audits yet"),
+        ({"type": "audit"}, "client is required"),
     ],
 )
 def test_what_cannot_start_is_left_as_it_is(
     cli, podman, lab, isolated_home, snapshot, changes, reason
 ):
-    """An audit, or a file of another version, does not start; the rest of the commands work.
+    """An incomplete audit, or a file of another version, does not start; the rest works.
 
     Case: an audit starts without anyone checking its authorization, or the data of an older
         engagement cannot be recovered.

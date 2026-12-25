@@ -81,6 +81,14 @@ def workspace_dir(engagement_id: str) -> Path:
     return load_settings().workspaces_dir / engagement_id
 
 
+def user_file(path: Path) -> Path:
+    """A file given by the user, who can use `~` and links, unlike the container."""
+    try:
+        return path.expanduser().resolve()
+    except (RuntimeError, OSError) as error:
+        raise HdockError("Cannot use the path {}: {}".format(path, error)) from error
+
+
 def ensure_base_dirs() -> None:
     """Creates any missing base directories. Does not change permissions of existing ones."""
     settings = load_settings()

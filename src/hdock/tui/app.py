@@ -3,6 +3,7 @@
 from typing import Any
 
 from textual.app import App
+from textual.binding import Binding
 from textual.theme import Theme
 
 from hdock.constants import APP_NAME
@@ -37,8 +38,10 @@ THEME = Theme(
 class HdockApp(App[None]):
     CSS_PATH = "hdock.tcss"
     TITLE = APP_NAME
-    # Textual's palette only has its own commands, not hdock's.
-    ENABLE_COMMAND_PALETTE = False
+    # Without Textual's own commands. hdock's are in the main screen.
+    COMMANDS = set()
+    # In place of Textual's `^p`. Without priority: in a text field it is a letter.
+    BINDINGS = [Binding("P", "command_palette", show=False)]
 
     def __init__(self) -> None:
         super().__init__()
@@ -54,6 +57,11 @@ class HdockApp(App[None]):
         self.register_theme(THEME)
         self.theme = THEME.name
         self.push_screen(self._main)
+
+    def action_command_palette(self) -> None:
+        """Not over a dialog: its commands belong to the main screen."""
+        if self.screen is self._main:
+            super().action_command_palette()
 
     async def action_quit(self) -> None:
         """Replaces Textual's, for `q` and `^q`: a build under way is lost by quitting."""

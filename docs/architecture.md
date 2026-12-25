@@ -54,7 +54,16 @@ The running state is not stored because it would become wrong after restarting t
 ```
 src/hdock/
 ├── constants.py       # name, prefixes and limits
+├── text.py            # how dates and sizes are written, for both interfaces
 ├── cli/main.py        # commands (Typer): input, questions and output
+├── tui/               # terminal interface (Textual)
+│   ├── app.py         # application, theme and quitting
+│   ├── main_screen.py # main screen: data, actions and filter
+│   ├── widgets.py     # tables, detail and the actions of each state
+│   ├── dialogs.py     # dialogs
+│   ├── build.py       # a build under way and its panel
+│   ├── palette.py     # command palette
+│   └── hdock.tcss     # styles
 ├── core/              # all the logic
 │   ├── engagements.py # engagements: create, start, stop, open shell, marker
 │   ├── workspaces.py  # directories: measure, archive and delete
@@ -72,6 +81,7 @@ src/hdock/
 ```mermaid
 flowchart TD
     cli --> engagements & workspaces & images & host
+    tui --> engagements & workspaces & images & tools
     workspaces --> engagements & journal
     engagements --> images & podman & journal
     images --> tools & podman
@@ -83,10 +93,20 @@ The diagram leaves out `paths`, `errors` and `constants`, which almost every mod
 
 Rules, checked in `tests/unit/test_architecture.py`:
 
-- `core` does not import Typer or Textual, **does not print and does not ask**. It returns data or raises errors, so that another interface can be added without touching it.
+- `core` does not import Typer or Textual, **does not print and does not ask**. It returns data or raises errors, so that the CLI and the TUI share it.
 - Only `process.py` imports `subprocess`, and only `podman.py` and `host.py` use `process.py`. The tests simulate that single point.
 
 In addition, no program is run through a shell: arguments always go in a list. The resources live inside the package so that they are installed with it.
+
+### The terminal interface
+
+`core` blocks, so the TUI calls it from threads, which never touch the widgets: they send messages to the main screen. Three cases are special:
+
+- **The shell** runs in the main thread, with Textual suspended, because it needs the terminal.
+- **The actions** use their own threads instead of Textual workers. On quitting, Textual cancels the workers that have not started yet, and the action would be lost. The command waits for them to finish.
+- **The build** only adds lines to a queue, which the screen empties with a timer. That way it goes on while a shell is open. It is cancelled by raising an exception from its callback.
+
+The data is read again every 5 seconds and after each action, but not under a dialog. It is never treated as markup, because `engagement.yaml` can be edited from the container.
 
 ## 4. The image
 
@@ -245,13 +265,12 @@ source = "apt"
 
 **Add a mode.** A new file in that directory, with `description` and its tools. The name of the file is the name of the mode. For now, `apt` is the only supported source.
 
-**Add a command.** The logic goes in `core`, and only the input and output in `cli/main.py`. If it needs another Podman command, add it in `podman.py`.
+**Add a command.** The logic goes in `core`, and only the input and output in `cli/main.py`. In the TUI, the actions of each state are in `ACTIONS`, in `widgets.py`, and the palette takes them from there. If it needs another Podman command, add it in `podman.py`.
 
 ## 14. What is missing
 
 Planned, with no date:
 
-- **Terminal interface** with Textual, on top of the same `core`.
 - **Traceability:** mandatory authorization and scope, session recording, version inventory and closing with a manifest of hashes.
 - **Modes and security:** `web`, `wifi`, `ad` and `osint`, the machine's network when needed, and encrypted workspaces and archives.
 - **Convenience:** graphical applications and published images.

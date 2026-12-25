@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from textual.command import CommandList
 from textual.widgets import DataTable
 
 import hdock.tui
@@ -26,6 +27,7 @@ from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
 from hdock.tui.build import STEPS
 from hdock.tui.dialogs import ArchivedScreen, BuildScreen, DeleteScreen, ErrorScreen, NewScreen
+from hdock.tui.main_screen import MainScreen
 
 WIDE = (120, 34)
 NARROW = (80, 24)
@@ -1002,7 +1004,7 @@ def test_quitting_waits_for_the_action(core, monkeypatch, error):
 
     Case: the TUI closes at once and nobody finds out that the container did not stop.
     Affects: tui.app, tui.main_screen
-    How: `q` during a stop that ends when the message has been written.
+    How: `q` twice during a stop that ends when the message has been written.
     """
     core.action_error = error
     release = threading.Event()
@@ -1017,7 +1019,7 @@ def test_quitting_waits_for_the_action(core, monkeypatch, error):
         terminal = Terminal(pilot.app, pilot)
         await terminal.settle()
         await pilot.press("x")
-        await pilot.press("q")
+        await pilot.press("q", "q")
 
     def write(text):
         printed.append(text)
@@ -1619,18 +1621,54 @@ def test_quitting_cancels_the_build(core, builder, capsys, late):
 
 
 def test_quitting_after_a_build_does_not_ask(core, builder):
-    """With the build ended, `q` closes at once.
+    """With the build ended, quitting asks nothing about it.
 
     Case: the question appears for a build that ended an hour ago.
     Affects: tui.app
-    How: a whole build and `q`.
+    How: a whole build and `q` twice.
     """
 
     async def scenario(terminal):
         await terminal.press("b", "enter")
         builder.end()
         await terminal.shows("Built hdock")
+        await terminal.pilot.press("q", "q")
+
+    assert use(scenario).return_code == 0
+
+
+def test_one_q_does_not_quit(core, monkeypatch):
+    """`q` quits only if it is pressed again soon, and until then the TUI says so.
+
+    Case: a `q` pressed by mistake closes the TUI, or it adds up with one from an hour ago.
+    Affects: tui.main_screen.MainScreen.action_quit
+    How: two too far apart, with a simulated time limit, and then two in a row.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("q")
+        assert "Press q again to quit" in terminal.text
+        monkeypatch.setattr(main_screen, "QUIT_SECONDS", -1)
+        await terminal.press("q")
+        assert terminal.app.is_running
+        assert terminal.app.return_code is None
+        monkeypatch.setattr(main_screen, "QUIT_SECONDS", 60)
         await terminal.pilot.press("q")
+
+    assert use(scenario).return_code == 0
+
+
+def test_ctrl_q_quits_at_once(core):
+    """Ctrl+Q does not need to be repeated.
+
+    Case: it stops working from a dialog or asks for a second one, like `q`.
+    Affects: tui.app.HdockApp.action_quit
+    How: Ctrl+Q with the creation dialog open.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("n")
+        await terminal.pilot.press("ctrl+q")
 
     assert use(scenario).return_code == 0
 
@@ -2093,3 +2131,310 @@ def test_archive_and_delete_dialogs_fit_the_smallest_terminal(core):
         assert "─ Delete aaa" in terminal.text
 
     use(scenario, NARROW)
+
+
+def listed(terminal):
+    """IDs in the list, as shown."""
+    return [
+        row.key.value for row in terminal.main.query_one("#engagements", DataTable).ordered_rows
+    ]
+
+
+@pytest.mark.parametrize(
+    ("typed", "found"),
+    [
+        ("WEB", ["lab-web"]),
+        ("accion", ["old-lab"]),
+        ("ACCIÓN", ["old-lab"]),
+        ("lab", ["lab-demo", "lab-web", "old-lab"]),
+        ("lbw", []),
+        ("[", ["lab-demo"]),
+        ("Running", ["lab-demo"]),
+        ("no cont", ["old-lab"]),
+        ("wifi", ["lab-web"]),
+    ],
+)
+def test_filter_looks_in_the_texts_of_the_engagement(core, typed, found):
+    """The list keeps the engagements that contain the text, ignoring case and accents.
+
+    Case: a description with an accent cannot be found without typing it, or a state is not found.
+    Affects: tui.main_screen
+    How: three engagements with different descriptions, states and modes; one
+        description looks like markup.
+    """
+    core.statuses = [
+        engagement("lab-demo", State.RUNNING, "Tests [red]"),
+        replace(engagement("lab-web", description=""), modes=("ad", "wifi")),
+        engagement("old-lab", State.NO_CONTAINER, "Acción"),
+    ]
+
+    async def scenario(terminal):
+        await terminal.press("slash")
+        await terminal.type(typed)
+        assert listed(terminal) == found
+        assert "─ Engagements, {} of 3 ─".format(len(found)) in terminal.text
+        assert ("No engagements match the filter." in terminal.text) == (not found)
+        if not found:
+            assert "Enter  " not in terminal.text
+
+    use(scenario)
+
+
+def test_letters_in_the_filter_are_not_actions(core):
+    """What is typed in the filter is only text.
+
+    Case: a filter with an `x` stops a container, or one with a `q` closes the TUI.
+    Affects: tui.main_screen, tui.widgets.EngagementsPanel
+    How: the keys of all the actions, one by one.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("slash", *"sxadnbclijkqP")
+        assert terminal.main.query_one("#filter").value == "sxadnbclijkqP"
+        assert terminal.app.screen is terminal.main
+
+    use(scenario)
+    assert core.calls == []
+
+
+def test_filter_stays_until_it_is_removed(core):
+    """Enter goes back to the list with the filter on, and Esc removes it from both places.
+
+    Case: the filter cannot be removed, or a refresh loses it or changes the selection.
+    Affects: tui.main_screen
+    How: Enter, a refresh with a new engagement before the others, and Esc in the list; then Esc
+        in the field, and Enter with the field empty.
+    """
+    core.statuses = [engagement(name, description="") for name in ("lab-web", "net", "web-two")]
+
+    async def scenario(terminal):
+        field = terminal.main.query_one("#filter")
+        await terminal.press("slash", *"web", "enter", "j")
+        assert terminal.app.focused.id == "engagements"
+        assert terminal.selected == "web-two"
+        core.statuses.insert(0, engagement("a-web"))
+        await terminal.refresh()
+        assert listed(terminal) == ["a-web", "lab-web", "web-two"]
+        assert terminal.selected == "web-two"
+        await terminal.press("escape")
+        assert len(listed(terminal)) == 4
+        assert terminal.selected == "web-two"
+        assert not field.display
+        assert "─ Engagements ─" in terminal.text
+
+        await terminal.press("slash", *"net", "escape")
+        assert len(listed(terminal)) == 4
+        assert terminal.app.focused.id == "engagements"
+        await terminal.press("slash", "enter")
+        assert not field.display
+        assert terminal.app.focused.id == "engagements"
+
+    use(scenario)
+
+
+@pytest.mark.parametrize(("typed", "kept"), [("demo", False), ("lab", True)])
+def test_new_engagement_is_not_hidden_by_the_filter(core, typed, kept):
+    """The filter is removed only if it would hide the engagement just created.
+
+    Case: the new engagement is not seen, and Enter opens the shell of another one.
+    Affects: tui.main_screen
+    How: a creation with a filter that leaves the new one out, and with one that does not.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("slash", *typed, "enter", "n", *"new-lab", "enter")
+        assert terminal.selected == "new-lab"
+        assert ("Engagements, " in terminal.text) == kept
+        assert terminal.main.query_one("#filter").display == kept
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("size", [WIDE, (153, 34), NARROW])
+def test_filter_and_palette_fit_the_terminal(core, size):
+    """In every size the filter is at the end of its panel, and the palette is whole.
+
+    Case: at 80x24 the filter opens under the images, or the last commands are cut.
+    Affects: tui.main_screen, hdock.tcss
+    How: `/` with the images in sight if they hide the list, and then the palette.
+    """
+
+    async def scenario(terminal):
+        assert "/ Filter" in terminal.text
+        assert "Shift+P All commands" in terminal.text
+        await terminal.press("i", "slash")
+        lines = terminal.text.splitlines()
+        [position] = [n for n, line in enumerate(lines) if "Filter by ID" in line]
+        assert lines[position + 1].startswith("╰")
+        assert "lab-web" in terminal.text
+        await terminal.press("escape", "P")
+        await terminal.shows("│ Quit ")
+        assert "│ lab-demo: Open a shell " in terminal.text
+        assert terminal.text.splitlines()[-1].rstrip().endswith("q Quit")
+
+    use(scenario, size)
+
+
+def offered(terminal):
+    return [option.prompt.plain for option in terminal.app.screen.query_one(CommandList).options]
+
+
+async def open_palette(terminal, typed=""):
+    await terminal.press("P")
+    await terminal.until(lambda: offered(terminal))
+    if typed:
+        await terminal.type(typed)
+
+
+GENERAL = ["New engagement", "Build an image", "Filter the engagements", "Quit"]
+
+
+@pytest.mark.parametrize(
+    ("status", "own"),
+    [
+        (
+            engagement("lab", State.RUNNING),
+            [
+                "Open a shell",
+                "Stop, closing its shells",
+                "Delete",
+                "Delete only the container",
+            ],
+        ),
+        (
+            engagement("lab"),
+            [
+                "Start and open a shell",
+                "Start only",
+                "Archive to a zip",
+                "Delete",
+                "Delete only the container",
+            ],
+        ),
+        (engagement("lab", State.NO_CONTAINER), ["Archive to a zip", "Delete"]),
+        (engagement("lab", State.NO_WORKSPACE), ["Delete the container"]),
+    ],
+)
+def test_palette_offers_what_can_be_done(core, status, own):
+    """The palette has the actions of the selected engagement and the general ones, no others.
+
+    Case: it offers to start what is running, or Textual's own commands.
+    Affects: tui.main_screen.MainScreen.commands, tui.palette, tui.app
+    How: one engagement in each state.
+    """
+    core.statuses = [status]
+
+    async def scenario(terminal):
+        await open_palette(terminal)
+        assert offered(terminal) == ["lab: " + text for text in own] + GENERAL
+
+    use(scenario)
+
+
+def test_palette_follows_the_build_and_the_filter(core, builder):
+    """During a build it can be cancelled from the palette, but not started again.
+
+    Case: a second build starts, or `Remove the filter` appears without one.
+    Affects: tui.main_screen.MainScreen.commands
+    How: a build under way and a filter without matches; then it is cancelled.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter", "slash", *"zzz", "enter")
+        await open_palette(terminal)
+        assert offered(terminal) == [
+            "New engagement",
+            "Hide the output of the build",
+            "Cancel the build",
+            "Filter the engagements",
+            "Remove the filter",
+            "Quit",
+        ]
+        await terminal.type("cancel")
+        await terminal.until(lambda: offered(terminal) == ["Cancel the build"])
+        await terminal.press("enter")
+        await terminal.shows("What it has done so far is lost.")
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_only_the_container_is_deleted(core, accepted):
+    """The palette deletes the container after asking, and never the data.
+
+    Case: the data is deleted with the container, or without asking.
+    Affects: tui.main_screen.MainScreen.action_delete_container
+    How: the command, and then its button or Esc.
+    """
+
+    async def scenario(terminal):
+        await open_palette(terminal, "only cont")
+        await terminal.until(lambda: len(offered(terminal)) == 1)
+        await terminal.press("enter")
+        await terminal.shows("No directory is touched.")
+        assert core.calls == []
+        if accepted:
+            terminal.app.screen.query_one("#yes").press()
+            await terminal.settle()
+            assert core.calls == [("remove_container", "lab-demo")]
+            assert "no container" in terminal.text
+        else:
+            await terminal.press("escape")
+            assert core.calls == []
+
+    use(scenario)
+
+
+def test_command_is_not_used_on_another_engagement(core):
+    """If the selected engagement goes away with the palette open, its command does nothing.
+
+    Case: a read that ends late changes the selection, and another container is stopped.
+    Affects: tui.main_screen.MainScreen.run_command
+    How: the command is taken, and the selection changes before running it.
+    """
+
+    async def scenario(terminal):
+        [stop] = [command for command in terminal.main.commands() if command.action == "stop"]
+        core.statuses = [engagement("lab-web", State.RUNNING)]
+        await terminal.refresh()
+        await terminal.main.run_command(stop)
+        await terminal.settle()
+
+    use(scenario)
+    assert core.calls == []
+
+
+def test_palette_does_not_open_over_a_dialog(core):
+    """With a dialog open, `P` is only a letter.
+
+    Case: a command of the main screen opens a second dialog on top of the first.
+    Affects: tui.app.HdockApp.action_command_palette
+    How: `P` in the creation dialog, which has a text field, and in the build one.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("n", "P")
+        assert isinstance(terminal.app.screen, NewScreen)
+        assert terminal.app.screen.query_one("#id").value == "P"
+        await terminal.press("escape", "b", "P")
+        assert isinstance(terminal.app.screen, BuildScreen)
+
+    use(scenario)
+
+
+def test_manual_has_the_keys_of_the_tui():
+    """Every key of the main screen is in the manual, and the manual has no others.
+
+    Case: a key changes and the manual keeps the old one.
+    Affects: docs/usage.md, tui.main_screen
+    How: the bindings against the first column of the table of keys.
+    """
+    names = {"slash": "/", "escape": "Esc"}
+    keys = {names.get(binding.key, binding.key) for binding in MainScreen.BINDINGS}
+    # These belong to Textual and to the tables.
+    keys |= {"Enter", "Tab", "j", "k", "Shift+P", "Ctrl+Q"}
+    manual = Path(__file__).parents[2] / "docs" / "usage.md"
+    section = manual.read_text(encoding="utf-8").partition("## 9. The terminal interface")[2]
+    section = section.partition("\n## ")[0]
+    rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    assert {key for row in rows for key in re.findall("`(.+?)`", row)} == keys

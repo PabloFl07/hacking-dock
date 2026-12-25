@@ -7,7 +7,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.widgets import DataTable, Label, Static
+from textual.widgets import DataTable, Input, Label, Static
 
 from hdock.core.engagements import EngagementStatus, State
 from hdock.core.images import Image
@@ -53,6 +53,11 @@ _NO_CONTAINER = (
 def only_container(status: EngagementStatus) -> bool:
     """Whether only its container can be deleted: the directory is missing or is not its own."""
     return status.state == State.NO_WORKSPACE or status.foreign or status.mismatched
+
+
+def has_spare_container(status: EngagementStatus) -> bool:
+    """Whether its container can be deleted apart from its data, which `Delete` does not do."""
+    return status.state in (State.RUNNING, State.STOPPED) and not only_container(status)
 
 
 def actions_for(status: EngagementStatus) -> tuple[tuple[str, str, str], ...]:
@@ -162,9 +167,19 @@ class ListPanel(Vertical):
         yield self._table
         yield Static(self._empty, classes="empty")
 
-    def fill(self, rows: list[tuple[tuple[str, str], ...]]) -> None:
+    def fill(self, rows: list[tuple[tuple[str, str], ...]], empty: str | None = None) -> None:
+        """`empty` replaces the usual message for when there are no rows."""
         self._table.fill(rows)
+        self.query_one(".empty", Static).update(empty or self._empty)
         self.set_class(not rows, "-empty")
+
+
+class EngagementsPanel(ListPanel):
+    """With a line to filter the table, which only appears when asked for."""
+
+    def compose(self) -> ComposeResult:
+        yield from super().compose()
+        yield Input(placeholder="Filter by ID, description, state or modes", id="filter")
 
 
 class KeyHint(Static):

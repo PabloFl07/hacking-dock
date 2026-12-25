@@ -40,7 +40,7 @@ def test_shell_from_the_tui(tui):
     Case: Textual keeps the keyboard, or after the shell the screen stays blank or cut.
     Affects: tui.main_screen, core.engagements.open_shell
     How: Enter, two commands, one of them the size seen inside, with a change of the window
-        in between; then a stop and `q`.
+        in between; then a stop and `q` twice.
     """
     tui.expect("Start and open a shell")
     tui.send("\r")
@@ -54,7 +54,7 @@ def test_shell_from_the_tui(tui):
     # Only the narrow layout has this key.
     assert "i Images" in tui.text
     tui.expect_new("lab-one: stopped", lambda: tui.send("x"))
-    tui.send("q")
+    tui.send("qq")
     assert tui.wait() == 0
     assert read_actions(tui.workspace) == ["create", "start", "shell_open", "shell_close", "stop"]
 
@@ -64,10 +64,10 @@ def test_quitting_does_not_leave_an_action_halfway(tui):
 
     Case: the container ends up running and there is no record of it.
     Affects: tui.app, tui.main_screen
-    How: `s` and `q` in the same write.
+    How: `s` and `q` twice in the same write.
     """
     tui.expect("Start only")
-    tui.send("sq")
+    tui.send("sqq")
     assert tui.wait() == 0
     assert "Finishing: starting lab-one" in tui.text
     assert read_actions(tui.workspace) == ["create", "start"]
@@ -132,7 +132,7 @@ def test_real_build_is_stopped(tui, way, request):
         tui.send("\x1b[D")
         tui.expect_new("Cancelled after", lambda: tui.send("\r"))
         assert builds_under_way() == []
-        tui.send("q")
+        tui.send("qq")
     else:
         tui.expect_new("Quitting cancels it", lambda: tui.send("q"))
         tui.send("\x1b[D")
@@ -160,5 +160,23 @@ def test_real_engagement_is_deleted(tui, real):
     tui.expect_new("lab-one: deleted", lambda: tui.send("\r"))
     assert not tui.workspace.exists()
     assert real.container("lab-one") is None
-    tui.send("q")
+    tui.send("qq")
+    assert tui.wait() == 0
+
+
+def test_shell_from_the_palette(tui):
+    """The shell also opens from the palette, and the TUI comes back without it.
+
+    Case: the palette keeps the screen or the keyboard while the shell is open.
+    Affects: tui.palette, tui.main_screen
+    How: `P`, part of the name of the command and Enter; then `exit`.
+    """
+    tui.expect("Start and open a shell")
+    tui.expect_new("New engagement", lambda: tui.send("P"))
+    tui.expect_new("lab-one: Start and open", lambda: tui.send("open"))
+    tui.send("\r")
+    wait_until(lambda: "shell_open" in read_actions(tui.workspace), "the shell to open", 30)
+    assert tui.run("true") == 0
+    tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+    tui.send("qq")
     assert tui.wait() == 0

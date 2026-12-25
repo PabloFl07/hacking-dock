@@ -60,6 +60,9 @@ DataTable > .datatable--hover { background: $surface; }
 /* The detail still belongs to this row when the focus is elsewhere. */
 #engagements > .datatable--cursor { background: $surface; color: $foreground; text-style: bold; }
 
+#filter { display: none; dock: bottom; width: 100%; }
+.-filter #filter { display: block; }
+
 .empty { display: none; padding: 0 1; color: $muted; }
 .-empty > DataTable { height: 1; }
 .-empty > .empty { display: block; }
@@ -203,6 +206,23 @@ Button.-secondary, Button.-secondary:hover, Button.-secondary:focus {
 Button.-delete { background: $error; color: $on-selection; }
 Button:focus { text-style: bold underline; }
 Button:disabled { background: $surface-high; color: $muted; opacity: 1; text-opacity: 1; }
+
+/* Command palette ------------------------------------------------------- */
+
+CommandPalette > Vertical { width: 76; background: $dialog; }
+CommandPalette #--input, CommandPalette #--input.--list-visible {
+    border: round $accent;
+    background: $dialog;
+}
+CommandPalette SearchIcon { display: none; }
+CommandInput, CommandInput:focus { width: 1fr; background: $dialog; }
+CommandList, CommandList:focus { border: round $line; background: $dialog; max-height: 16; }
+CommandList > .option-list--option { padding: 0 1; text-style: none; }
+CommandList > .option-list--option-highlighted {
+    background: $selection;
+    color: $on-selection;
+    text-style: bold;
+}
 
 /* 80 by 24 -------------------------------------------------------------- */
 

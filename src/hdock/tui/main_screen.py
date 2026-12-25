@@ -5,6 +5,8 @@ import os
 import signal
 import sys
 import threading
+import time
+import unicodedata
 from collections.abc import Callable
 from contextvars import copy_context
 from dataclasses import dataclass, field
@@ -17,7 +19,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import Screen
-from textual.widgets import DataTable, Static
+from textual.widgets import DataTable, Input, Static
 
 from hdock.constants import APP_NAME
 from hdock.core import engagements, images, paths, tools, workspaces
@@ -37,10 +39,12 @@ from hdock.tui.dialogs import (
     NewScreen,
     NoticeScreen,
 )
+from hdock.tui.palette import Commands
 from hdock.tui.widgets import (
     BUSY_STYLE,
     STATE_STYLES,
     Detail,
+    EngagementsPanel,
     EngagementsTable,
     ImagesTable,
     KeyHint,
@@ -49,12 +53,15 @@ from hdock.tui.widgets import (
     actions_for,
     built_text,
     created_text,
+    has_spare_container,
     modes_text,
     only_container,
 )
 
 REFRESH_SECONDS = 5
 BUILD_REFRESH_SECONDS = 0.25
+# How long the second `q` can take.
+QUIT_SECONDS = 3
 
 
 @dataclass(frozen=True)
@@ -81,7 +88,17 @@ class _Action:
     reported: bool = False
 
 
+@dataclass(frozen=True)
+class Command:
+    """An entry of the palette. `engagement_id` is None if it does not depend on any."""
+
+    text: str
+    action: str
+    engagement_id: str | None = None
+
+
 class MainScreen(Screen[None]):
+    COMMANDS = {Commands}
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (110, "-wide")]
     VERTICAL_BREAKPOINTS = [(0, "-short"), (30, "-tall")]
     BINDINGS = [
@@ -93,8 +110,10 @@ class MainScreen(Screen[None]):
         Binding("b", "build"),
         Binding("c", "cancel_build"),
         Binding("l", "toggle_output"),
+        Binding("slash", "filter"),
+        Binding("escape", "clear_filter"),
         Binding("i", "toggle_images"),
-        Binding("q", "app.quit"),
+        Binding("q", "quit"),
     ]
 
     # The threads never touch the widgets: they send these messages.
@@ -141,6 +160,10 @@ class MainScreen(Screen[None]):
         self._actions: list[_Action] = []
         # The engagement just created, to select it as soon as it is in the list.
         self._created: str | None = None
+        # What the engagements are filtered by. Empty without a filter.
+        self._filter = ""
+        # When `q` was pressed for the first time. None if it no longer counts.
+        self._quit_asked_at: float | None = None
         # The last one, under way or not.
         self._last_build: Build | None = None
         # What the detail shows: the row and the action under way.
@@ -155,7 +178,7 @@ class MainScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         with Horizontal(id="top"):
             with Vertical(id="lists"):
-                yield ListPanel(
+                yield EngagementsPanel(
                     "Engagements",
                     EngagementsTable(
                         (("ID", 16), ("State", 16), ("Modes", 10), ("Created", 22)),
@@ -177,12 +200,14 @@ class MainScreen(Screen[None]):
         with Horizontal(id="keys"):
             yield KeyHint("n", "New", "new")
             yield KeyHint("b", "Build", "build")
+            yield KeyHint("/", "Filter", "filter")
             with Horizontal(classes="-wide-only"):
                 yield KeyHint("Tab", "Next panel", "app.focus_next")
             with Horizontal(classes="-narrow-only"):
                 yield KeyHint("i", "Images", "toggle_images")
+            yield KeyHint("Shift+P", "All commands", "app.command_palette")
             yield Static(id="space")
-            yield KeyHint("q", "Quit", "app.quit")
+            yield KeyHint("q", "Quit", "quit")
 
     def on_mount(self) -> None:
         self.reload()
@@ -273,12 +298,23 @@ class MainScreen(Screen[None]):
             self.reload()
 
     def _show_engagements(self) -> None:
-        self.query_one("#engagements-panel", ListPanel).fill(
-            [
-                _engagement_cells(row.status, self._busy(engagement_id))
-                for engagement_id, row in self._rows.items()
-            ]
-        )
+        created = self._rows.get(self._created or "")
+        if created is not None and not _matches(created.status, self._filter):
+            self._close_filter()
+        cells = [
+            _engagement_cells(row.status, self._busy(engagement_id))
+            for engagement_id, row in self._rows.items()
+            if _matches(row.status, self._filter)
+        ]
+        title = "Engagements"
+        empty = None
+        if self._filter:
+            title = "Engagements, {} of {}".format(len(cells), len(self._rows))
+            if self._rows:
+                empty = "No engagements match the filter."
+        panel = self.query_one("#engagements-panel", ListPanel)
+        panel.border_title = title
+        panel.fill(cells, empty)
         if self._created in self._rows:
             self.query_one("#engagements", Table).select(self._created)
             self._created = None
@@ -301,6 +337,39 @@ class MainScreen(Screen[None]):
                 self._reload_now()
 
         self.app.push_screen(ErrorScreen(message), closed)
+
+    # Filter -----------------------------------------------------------------
+
+    def action_filter(self) -> None:
+        self.remove_class("-images")
+        self.add_class("-filter")
+        self.query_one("#filter", Input).focus()
+
+    @on(Input.Changed, "#filter")
+    def _filter_changed(self, event: Input.Changed) -> None:
+        self._filter = event.value.strip()
+        self._show_engagements()
+
+    @on(Input.Submitted, "#filter")
+    def _filter_accepted(self) -> None:
+        if self._filter:
+            self.query_one("#engagements", Table).focus()
+        else:
+            self.action_clear_filter()
+
+    def action_clear_filter(self) -> None:
+        if self.has_class("-filter"):
+            self._close_filter()
+            self._show_engagements()
+
+    def _close_filter(self) -> None:
+        self._filter = ""
+        field = self.query_one("#filter", Input)
+        if field.has_focus:
+            self.query_one("#engagements", Table).focus()
+        with self.prevent(Input.Changed):
+            field.value = ""
+        self.remove_class("-filter")
 
     # Detail -----------------------------------------------------------------
 
@@ -499,6 +568,14 @@ class MainScreen(Screen[None]):
             event.dialog.close_with(HdockError("It no longer has a workspace."))
         else:
             event.dialog.show(event.workspace)
+
+    def action_delete_container(self) -> None:
+        """Only in the palette: `d` deletes the data too, if there is any."""
+        row = self._selected()
+        if row is None or self._busy(row.status.id) is not None:
+            return
+        if has_spare_container(row.status):
+            self._ask_to_delete_container(row.status.id)
 
     def _ask_to_delete_container(self, engagement_id: str) -> None:
         def closed(accepted: bool | None) -> None:
@@ -721,7 +798,59 @@ class MainScreen(Screen[None]):
             self.notify("{}: built".format(build.image.tag), markup=False)
             self._reload_now()
 
+    # Palette ----------------------------------------------------------------
+
+    def commands(self) -> list[Command]:
+        """What can be done right now, first with the selected engagement."""
+        found = []
+        row = self._selected()
+        if row is not None and self._busy(row.status.id) is None:
+            engagement_id = row.status.id
+            options = [(label, action) for _, label, action in actions_for(row.status)]
+            if has_spare_container(row.status):
+                options.append(("Delete only the container", "delete_container"))
+            for label, action in options:
+                found.append(Command("{}: {}".format(engagement_id, label), action, engagement_id))
+        if self._ready:
+            found.append(Command("New engagement", "new"))
+        if not self.is_building():
+            found.append(Command("Build an image", "build"))
+        if self._last_build is not None:
+            text = "Show the output of the build"
+            if self.has_class("-output"):
+                text = "Hide the output of the build"
+            found.append(Command(text, "toggle_output"))
+        if self.is_building() and not self._last_build.cancelled:
+            found.append(Command("Cancel the build", "cancel_build"))
+        found.append(Command("Filter the engagements", "filter"))
+        if self._filter:
+            found.append(Command("Remove the filter", "clear_filter"))
+        if self.has_class("-narrow"):
+            text = "Show the images"
+            if self.has_class("-images"):
+                text = "Show the engagements"
+            found.append(Command(text, "toggle_images"))
+        found.append(Command("Quit", "app.quit"))
+        return found
+
+    async def run_command(self, command: Command) -> None:
+        """Not on another engagement, if the selected one is gone since the palette was opened."""
+        selected = self.query_one("#engagements", Table).selected
+        if command.engagement_id in (None, selected):
+            await self.run_action(command.action)
+
     # Keys -------------------------------------------------------------------
+
+    async def action_quit(self) -> None:
+        """For `q`, easy to press by mistake: it takes two. A build has its own question."""
+        now = time.monotonic()
+        asked_at = self._quit_asked_at
+        if self.is_building() or (asked_at is not None and now - asked_at <= QUIT_SECONDS):
+            self._quit_asked_at = None
+            await self.app.action_quit()
+            return
+        self._quit_asked_at = now
+        self.notify("Press q again to quit", timeout=QUIT_SECONDS)
 
     def action_toggle_images(self) -> None:
         """Swaps the lists, when there is no room for both."""
@@ -732,6 +861,19 @@ class MainScreen(Screen[None]):
         if self.has_class("-images"):
             shown = "#images"
         self.query_one(shown, Table).focus()
+
+
+def _matches(status: EngagementStatus, text: str) -> bool:
+    values = [status.id, status.state.value, ",".join(status.modes)]
+    if status.engagement is not None:
+        values.append(status.engagement.description)
+    return any(_plain(text) in _plain(value) for value in values)
+
+
+def _plain(text: str) -> str:
+    """Without accents or uppercase, to compare."""
+    letters = unicodedata.normalize("NFKD", text)
+    return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
 
 
 def _engagement_cells(status: EngagementStatus, busy: str | None) -> tuple[tuple[str, str], ...]:

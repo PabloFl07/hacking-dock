@@ -10,8 +10,9 @@
 6. [Where the data is stored](#6-where-the-data-is-stored)
 7. [The command log](#7-the-command-log)
 8. [Configuration and customization](#8-configuration-and-customization)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Quick reference](#10-quick-reference)
+9. [The terminal interface](#9-the-terminal-interface)
+10. [Troubleshooting](#10-troubleshooting)
+11. [Quick reference](#11-quick-reference)
 
 ## 1. Concepts
 
@@ -251,7 +252,39 @@ Whatever you put in `~/.local/share/hdock/shared/` is available in every engagem
 
 Avoid aliases for auditing tools: the log stores what you type, not the options the alias adds.
 
-## 9. Troubleshooting
+## 9. The terminal interface
+
+```bash
+hdock tui
+```
+
+It shows the engagements, the images and the details of the selected engagement, and does the same as the commands. `setup` and `prune` are only available as commands. The terminal needs at least 80 columns and 24 rows.
+
+| Key | What it does | When |
+|---|---|---|
+| `Enter` | Opens a shell, starting the container if needed. On leaving it, you are back in the interface | `running`, `stopped` |
+| `s` | Starts the container | `stopped` |
+| `x` | Stops the container and closes its shells, without asking | `running` |
+| `a` | Archives to a zip, and offers to delete the engagement | `stopped`, `no container` |
+| `d` | Deletes the container and the data, after typing the name. If the directory is missing or is not `hdock`'s, only the container | Always |
+| `n` | Creates an engagement | Always |
+| `b` | Builds an image. During a build, shows its output | Always |
+| `l` | Shows or hides the output of the build | After starting a build |
+| `c` | Cancels the build | During a build |
+| `/` | Filters the engagements | Always |
+| `Esc` | Removes the filter, or closes a dialog without doing anything | Always |
+| `i` | Switches between engagements and images | Fewer than 110 columns |
+| `Tab` | Moves to the next panel | Always |
+| `j`, `k`, arrows | Move the selection | In a list |
+| `Shift+P` | Lists everything you can do at that moment | Always |
+| `q` twice | Quits. The second one has to come within 3 seconds | Always |
+| `Ctrl+Q` | Quits at once | Always |
+
+- **The filter** looks for the text in the ID, the description, the state and the modes, ignoring case and accents: `web`, `running`, `light`… `Enter` goes back to the list with the filter on.
+- **`Shift+P`** also has `Delete only the container`, which keeps the data like `hdock rm ID`.
+- **If you quit halfway through something**, the terminal waits for it to finish. A build is cancelled instead, after asking you.
+
+## 10. Troubleshooting
 
 **`There is no image with the modes: light`**
 Build it with `hdock build light`.
@@ -282,7 +315,7 @@ podman rm --force <ID>
 **Any other error**
 Run the command again with `--debug` right after `hdock`, to see the full traceback: `hdock --debug ls`.
 
-## 10. Quick reference
+## 11. Quick reference
 
 | Command | What it does |
 |---|---|
@@ -298,6 +331,7 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock rm ID [--yes]` | Deletes the container and keeps the data. `--yes` does not ask |
 | `hdock rm ID --data` | Deletes the container and the data |
 | `hdock prune` | Reviews the engagements without a container, one at a time |
+| `hdock tui` | Opens the [terminal interface](#9-the-terminal-interface) |
 
 | Exit code | Meaning |
 |---|---|

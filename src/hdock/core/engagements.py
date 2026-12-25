@@ -14,16 +14,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any
 
-import yaml
-
 from hdock import constants
-from hdock.core import journal, paths, podman
-from hdock.core.errors import HdockError, JournalError, PodmanError, UsageError
+from hdock.core import journal, metadata, paths, podman, scope
+from hdock.core.documents import Problem
+from hdock.core.errors import HdockError, JournalError, PodmanError
 from hdock.core.images import Image
+from hdock.core.metadata import Engagement, Kind
+from hdock.core.scope import Scope
 
-_SCHEMA_VERSION = 1
-_TYPE = "lab"
-_FILE_NAME = "engagement.yaml"
 _MARKER_NAME = "." + constants.APP_NAME
 _MARKER_VERSION = 1
 _NETWORK = "pasta"
@@ -38,18 +36,6 @@ class State(StrEnum):
     STOPPED = "stopped"
     NO_CONTAINER = "no container"
     NO_WORKSPACE = "no workspace"
-
-
-@dataclass(frozen=True)
-class Engagement:
-    id: str
-    description: str
-    created_at: datetime
-    image_tag: str
-    image_id: str
-    modes: tuple[str, ...]
-    base_digest: str
-    image_built_at: datetime
 
 
 @dataclass(frozen=True)
@@ -85,6 +71,20 @@ class ActionResult:
 
     changed: bool
     warning: str | None = None
+
+
+@dataclass(frozen=True)
+class Validation:
+    """What the files of an engagement say, and everything that is wrong in them.
+
+    `engagement` and `scope` are None if they cannot be used. The problems prevent starting it;
+    the warnings do not.
+    """
+
+    engagement: Engagement | None
+    scope: Scope | None
+    problems: tuple[Problem, ...]
+    warnings: tuple[Problem, ...]
 
 
 @dataclass(frozen=True)
@@ -214,17 +214,33 @@ def get_status(engagement_id: str) -> EngagementStatus:
     return _status(_find(engagement_id))
 
 
+def validate(engagement_id: str) -> Validation:
+    """Checks `engagement.yaml` and `scope.yaml`. Returns every problem, not only the first.
+
+    Raises `HdockError` if there is no workspace.
+    """
+    found = _find(engagement_id)
+    _check_workspace(found)
+    loaded = metadata.load(found.path)
+    loaded_scope, report = scope.load(found.path, audit=loaded.kind == Kind.AUDIT)
+    return Validation(
+        engagement=loaded.engagement,
+        scope=loaded_scope,
+        problems=(*loaded.report.problems, *report.problems),
+        warnings=(*loaded.report.warnings, *report.warnings),
+    )
+
+
 def start(engagement_id: str) -> ActionResult:
     found = _find(engagement_id)
-    if found.foreign is not None:
-        raise _foreign_error(found.path, found.foreign)
-    if found.marker is None:
-        raise HdockError(
-            "Cannot start {}: its workspace is missing, {}".format(engagement_id, found.path)
-        )
+    _check_workspace(found)
     if found.container is None:
         raise _no_container(engagement_id)
-    _read_engagement(found.path)
+    if metadata.read(found.path).kind == Kind.AUDIT:
+        raise HdockError(
+            "{} is an audit, and {} cannot start audits yet: it would not check the "
+            "authorization.".format(engagement_id, constants.APP_NAME)
+        )
     if not found.matches:
         raise HdockError(
             "{}\nIt will not be started, to avoid working on another engagement's data. Put its "
@@ -321,6 +337,14 @@ def _supported_terminal(workspace: Path, container: _Container, terminal: str) -
     return _DEFAULT_TERMINAL
 
 
+def _check_workspace(found: _Found) -> None:
+    """Raises `HdockError` if it has no workspace of its own."""
+    if found.foreign is not None:
+        raise _foreign_error(found.path, found.foreign)
+    if found.marker is None:
+        raise HdockError("The workspace of {} is missing: {}".format(found.id, found.path))
+
+
 def _no_container(engagement_id: str) -> HdockError:
     return HdockError(
         "Engagement {} no longer has a container, and it cannot be created again. "
@@ -378,10 +402,10 @@ def _fill_workspace(directory: Path, engagement: Engagement) -> None:
     for name in _DIRECTORIES:
         (directory / name).mkdir(mode=0o700)
     with resources.as_file(resources.files("hdock") / "resources" / "workspace") as template:
-        for file in template.rglob("*.md"):
-            shutil.copyfile(file, directory / file.relative_to(template))
-    content = yaml.safe_dump(_to_yaml(engagement), allow_unicode=True, sort_keys=False)
-    (directory / _FILE_NAME).write_text(content, encoding="utf-8")
+        for file in template.rglob("*"):
+            if file.is_file():
+                shutil.copyfile(file, directory / file.relative_to(template))
+    metadata.write(directory, engagement)
 
 
 def _write_marker(directory: Path, engagement_id: str, marker: _Marker) -> None:
@@ -571,7 +595,7 @@ def _status(found: _Found) -> EngagementStatus:
     if mismatched:
         warnings.append(_mismatch(found.id))
     try:
-        engagement = _read_engagement(found.path)
+        engagement = metadata.read(found.path)
         modes = engagement.modes
     except HdockError as error:
         warnings.append(str(error))
@@ -634,63 +658,6 @@ def _record_failed(workspace: Path, action: str, failure: PodmanError) -> None:
         raise PodmanError(
             "{}\nIn addition, the failure was not logged: {}".format(failure, error)
         ) from failure
-
-
-def _to_yaml(engagement: Engagement) -> dict[str, Any]:
-    return {
-        "schema_version": _SCHEMA_VERSION,
-        "id": engagement.id,
-        "type": _TYPE,
-        "description": engagement.description,
-        "dates": {"created": engagement.created_at.isoformat()},
-        "image": {
-            "tag": engagement.image_tag,
-            "id": engagement.image_id,
-            "modes": list(engagement.modes),
-            "base_digest": engagement.base_digest,
-            "built_at": engagement.image_built_at.isoformat(),
-        },
-    }
-
-
-def _read_engagement(workspace: Path) -> Engagement:
-    """Reads `engagement.yaml`. Ignores unknown keys."""
-    file = workspace / _FILE_NAME
-    try:
-        content = yaml.safe_load(file.read_bytes())
-        return _parse_engagement(content, workspace.name)
-    except OSError as error:
-        raise HdockError("Cannot read {}: {}".format(file, error.strerror)) from error
-    except (yaml.YAMLError, ValueError, UsageError) as error:
-        raise HdockError("{} is damaged: {}".format(file, error)) from error
-
-
-def _parse_engagement(content: Any, expected_id: str) -> Engagement:
-    """Raises `ValueError` if a field is missing or not valid."""
-    if _field(content, "schema_version", int) != _SCHEMA_VERSION:
-        raise ValueError("schema_version must be {}".format(_SCHEMA_VERSION))
-    if _field(content, "type", str) != _TYPE:
-        raise ValueError("type must be {}".format(_TYPE))
-    engagement_id = _field(content, "id", str)
-    paths.validate_engagement_id(engagement_id)
-    if engagement_id != expected_id:
-        raise ValueError(
-            "the id is {!r} and the directory, {!r}".format(engagement_id, expected_id)
-        )
-    image = _field(content, "image", dict)
-    modes = _field(image, "modes", list)
-    if not modes or not all(isinstance(mode, str) for mode in modes):
-        raise ValueError("modes must be a list of strings")
-    return Engagement(
-        id=engagement_id,
-        description=_field(content, "description", str),
-        created_at=_date(_field(content, "dates", dict), "created"),
-        image_tag=_field(image, "tag", str),
-        image_id=_field(image, "id", str),
-        modes=tuple(modes),
-        base_digest=_field(image, "base_digest", str),
-        image_built_at=_date(image, "built_at"),
-    )
 
 
 def _field(table: Any, key: str, expected: type) -> Any:

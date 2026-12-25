@@ -193,6 +193,7 @@ Each engagement contains:
 |---|---|
 | `.hdock` | Identifies the directory as `hdock`'s. Do not change or delete it |
 | `engagement.yaml` | Name, description, date and the exact image it uses |
+| `scope.yaml` | What may be tested, what may not, and when. For now `hdock` creates it empty and does not use it |
 | `notes/` | Your notes. In `findings/` there is a template to copy |
 | `evidence/` | Screenshots, tool output and files |
 | `logs/history/commands.jsonl` | The shell commands |

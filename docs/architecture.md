@@ -66,6 +66,9 @@ src/hdock/
 │   └── hdock.tcss     # styles
 ├── core/              # all the logic
 │   ├── engagements.py # engagements: create, start, stop, open shell, marker
+│   ├── metadata.py    # engagement.yaml: reads, checks and writes it
+│   ├── scope.py       # scope.yaml: reads and checks it
+│   ├── documents.py   # YAML of the workspace, read without trusting it
 │   ├── workspaces.py  # directories: measure, archive and delete
 │   ├── images.py      # build and find images
 │   ├── host.py        # setup's checks and fixes
@@ -83,7 +86,8 @@ flowchart TD
     cli --> engagements & workspaces & images & host
     tui --> engagements & workspaces & images & tools
     workspaces --> engagements & journal
-    engagements --> images & podman & journal
+    engagements --> images & podman & journal & metadata & scope
+    metadata & scope --> documents
     images --> tools & podman
     host --> podman & process
     podman --> process
@@ -151,7 +155,7 @@ Inside, you work as root. With rootless Podman, that root is equivalent to your 
 
 ## 6. The workspace
 
-Its contents are described in the [manual](usage.md#6-where-the-data-is-stored). Two files belong to `hdock`:
+Its contents are described in the [manual](usage.md#6-where-the-data-is-stored). Two files belong to `hdock`, and the user writes `scope.yaml`:
 
 - **`engagement.yaml`** stores the engagement data and the exact image: tag, ID, Kali digest and date.
 - **`.hdock`** is the identity marker. It is written when the engagement is created and never changes:

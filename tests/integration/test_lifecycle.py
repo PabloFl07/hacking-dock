@@ -227,7 +227,8 @@ def without(key):
         lambda content: "id: [",
         lambda content: "",
         without("image"),
-        change(schema_version=2),
+        change(schema_version=1),
+        change(schema_version=3),
         change(schema_version=True),
         change(type="real"),
         change(id="lab-other"),
@@ -241,7 +242,7 @@ def test_damaged_engagement_does_not_hide_the_others(cli, lab, workspaces, damag
 
     Case: a badly hand-edited file stops the user from seeing any engagement.
     Affects: core.engagements.list_all
-    How: broken or empty YAML, missing field, future version, and invalid type, id, text
+    How: broken or empty YAML, missing field, another version, and invalid type, id, text
         and dates, next to a healthy engagement.
     """
     cli("create", "lab-bad", "--modes", "light")

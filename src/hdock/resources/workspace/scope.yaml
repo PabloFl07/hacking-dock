@@ -1,0 +1,25 @@
+# What you are authorized to test, what you must not touch, and when.
+# hdock reads this file, but never changes it on its own.
+schema_version: 1
+
+# One entry for each target. For example:
+#   - type: cidr                  # ip, cidr, domain, ssid or app
+#     value: 192.0.2.0/24
+#     note: Office network        # optional
+#   - type: ip
+#     value: 192.0.2.10
+#     mac: "00:00:5e:00:53:01"    # optional, always in quotes
+# `example.com` is only that name. `*.example.com` is all its subdomains, without it.
+targets: []
+
+# What must not be touched, even if it is inside a target. Same format.
+excluded: []
+
+window:
+  days: []      # [mon, tue, wed, thu, fri, sat, sun]
+  hours:        # 09:00-14:00. If it goes past midnight, it belongs to the first day
+  timezone:     # Europe/Madrid
+
+# Other conditions, one per line. For example:
+#   - No denial of service
+restrictions: []

@@ -39,5 +39,6 @@ def test_installed_package_works_outside_the_repo(light_image, tmp_path):
         assert build.returncode == 0, build.stderr
         workspace = installed.create("lab-one")
         assert (workspace / "notes/findings/_template.md").is_file()
+        assert (workspace / "scope.yaml").is_file()
     finally:
         installed.close()

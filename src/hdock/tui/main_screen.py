@@ -24,12 +24,20 @@ from hdock.core import engagements, images, paths, tools, workspaces
 from hdock.core.engagements import ActionResult, EngagementStatus, ForeignDir, State
 from hdock.core.errors import HdockError, HostError
 from hdock.core.images import Image
-from hdock.core.workspaces import Workspace
+from hdock.core.workspaces import Archive, Workspace
 from hdock.text import image_size
 from hdock.tui.build import Build, BuildPanel
-from hdock.tui.dialogs import BuildScreen, ConfirmScreen, ErrorScreen, NewScreen, NoticeScreen
+from hdock.tui.dialogs import (
+    ArchivedScreen,
+    BuildScreen,
+    ConfirmScreen,
+    DeleteAnswer,
+    DeleteScreen,
+    ErrorScreen,
+    NewScreen,
+    NoticeScreen,
+)
 from hdock.tui.widgets import (
-    ACTIONS,
     BUSY_STYLE,
     STATE_STYLES,
     Detail,
@@ -38,9 +46,11 @@ from hdock.tui.widgets import (
     KeyHint,
     ListPanel,
     Table,
+    actions_for,
     built_text,
     created_text,
     modes_text,
+    only_container,
 )
 
 REFRESH_SECONDS = 5
@@ -61,10 +71,10 @@ class _Action:
     engagement_id: str
     # Such as "stopping".
     name: str
-    operation: Callable[[str], ActionResult]
+    operation: Callable[[str], ActionResult | Archive]
     # Tells the user how it ended.
     report: Callable[["_Action"], None]
-    result: ActionResult | None = None
+    result: ActionResult | Archive | None = None
     error: HdockError | None = None
     ended: threading.Event = field(default_factory=threading.Event)
     # Whether the user has already been told how it ended.
@@ -77,6 +87,8 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("s", "start"),
         Binding("x", "stop"),
+        Binding("a", "archive"),
+        Binding("d", "delete"),
         Binding("n", "new"),
         Binding("b", "build"),
         Binding("c", "cancel_build"),
@@ -107,6 +119,14 @@ class MainScreen(Screen[None]):
 
         row: _Row
         workspace: Workspace | None
+
+    @dataclass
+    class Checked(Message):
+        """Whether an engagement can be deleted. `workspace` is None if there is none left."""
+
+        dialog: DeleteScreen
+        workspace: Workspace | None
+        error: HdockError | None
 
     @dataclass
     class Ended(Message):
@@ -307,7 +327,7 @@ class MainScreen(Screen[None]):
             detail.show(row.status, row.directory)
             if row.status.state != State.NO_WORKSPACE:
                 self._measure(row)
-        detail.show_state(row.status.state, action)
+        detail.show_state(row.status, action)
 
     def _selected(self) -> _Row | None:
         return self._rows.get(self.query_one("#engagements", Table).selected or "")
@@ -336,7 +356,7 @@ class MainScreen(Screen[None]):
         row = self._selected()
         if row is None or self._busy(row.status.id) is not None:
             return None
-        if all(action != allowed for _, _, allowed in ACTIONS[row.status.state]):
+        if all(action != allowed for _, _, allowed in actions_for(row.status)):
             return None
         return row.status.id
 
@@ -389,7 +409,7 @@ class MainScreen(Screen[None]):
                 self._show_engagements()
                 dialog.show_problem(str(action.error))
             else:
-                dialog.dismiss(engagement_id)
+                dialog.close_with(engagement_id)
 
         self._begin(_Action(engagement_id, "creating", operation, report))
 
@@ -401,6 +421,103 @@ class MainScreen(Screen[None]):
             self.notify("{}: created".format(engagement_id), markup=False)
         # Even without an ID: it may have been created and then fail to be logged.
         self._reload_now()
+
+    def action_archive(self) -> None:
+        engagement_id = self._target("archive")
+        if engagement_id is not None:
+            self._archive(engagement_id)
+
+    def _archive(self, engagement_id: str) -> None:
+        def report(action: _Action) -> None:
+            if action.error is not None:
+                self._show_error(str(action.error))
+                return
+            # It has changed nothing, so there is no need to wait for another read.
+            self._actions.remove(action)
+            self._show_engagements()
+            row = self._rows.get(engagement_id)
+            deletable = row is not None and not only_container(row.status)
+            path = _short_path(action.result.path)
+
+            def closed(delete: bool | None) -> None:
+                if delete:
+                    self._ask_to_delete(row, archived=True)
+
+            self.app.push_screen(
+                ArchivedScreen(engagement_id, action.result, path, deletable), closed
+            )
+
+        self._begin(_Action(engagement_id, "archiving", workspaces.archive, report))
+
+    def action_delete(self) -> None:
+        engagement_id = self._target("delete")
+        if engagement_id is None:
+            return
+        row = self._rows[engagement_id]
+        if only_container(row.status):
+            self._ask_to_delete_container(engagement_id)
+        else:
+            self._ask_to_delete(row, archived=False)
+
+    def _ask_to_delete(self, row: _Row, archived: bool) -> None:
+        engagement_id = row.status.id
+
+        def closed(answer: DeleteAnswer | HdockError | None) -> None:
+            if isinstance(answer, HdockError):
+                self._show_error(str(answer))
+            elif answer == DeleteAnswer.DELETE:
+                report = self._change_reporter("deleted", "deleted")
+                self._begin(_Action(engagement_id, "deleting", _delete, report))
+            elif answer == DeleteAnswer.ARCHIVE:
+                self._archive(engagement_id)
+
+        def check(dialog: DeleteScreen) -> None:
+            self._check(dialog, engagement_id)
+
+        self.app.push_screen(DeleteScreen(row.status, row.directory, archived, check), closed)
+
+    @work(thread=True)
+    def _check(self, dialog: DeleteScreen, engagement_id: str) -> None:
+        workspace = None
+        problem = None
+        try:
+            workspace = workspaces.check_deletable(engagement_id)
+        except HdockError as error:
+            problem = error
+        except Exception as error:
+            problem = _unexpected(error)
+        self.post_message(self.Checked(dialog, workspace, problem))
+
+    @on(Checked)
+    def _checked(self, event: Checked) -> None:
+        # It may have been closed without waiting.
+        if self._closing_down() or event.dialog not in self.app.screen_stack:
+            return
+        if event.error is not None:
+            event.dialog.close_with(event.error)
+        elif event.workspace is None:
+            event.dialog.close_with(HdockError("It no longer has a workspace."))
+        else:
+            event.dialog.show(event.workspace)
+
+    def _ask_to_delete_container(self, engagement_id: str) -> None:
+        def closed(accepted: bool | None) -> None:
+            if accepted:
+                report = self._change_reporter("container deleted", "had no container already")
+                action = _Action(engagement_id, "deleting", engagements.remove_container, report)
+                self._begin(action)
+
+        self.app.push_screen(
+            ConfirmScreen(
+                "Delete the container of " + engagement_id,
+                "Anything in the container outside /workspace will be lost. "
+                "No directory is touched.",
+                "Delete the container",
+                "Keep it",
+                danger=True,
+            ),
+            closed,
+        )
 
     def _begin(self, action: _Action) -> None:
         self._actions.append(action)
@@ -480,6 +597,8 @@ class MainScreen(Screen[None]):
                 await asyncio.sleep(0.05)
             if action.error is not None:
                 errors.append(str(action.error))
+            elif isinstance(action.result, Archive):
+                _write_archive(action.result)
             elif action.result.warning is not None:
                 _write("Warning: " + action.result.warning)
         if errors:
@@ -639,6 +758,11 @@ def _image_cells(image: Image, now: datetime) -> tuple[tuple[str, str], ...]:
     )
 
 
+def _delete(engagement_id: str) -> ActionResult:
+    workspaces.delete(engagement_id)
+    return ActionResult(changed=True)
+
+
 def _short_path(path: Path) -> str:
     home = str(Path.home()) + "/"
     text = str(path)
@@ -654,6 +778,18 @@ def _unexpected(error: Exception) -> HdockError:
 def _write(text: str) -> None:
     """On the terminal itself, while the interface is not on it."""
     print(text, file=sys.stderr, flush=True)
+
+
+def _write_archive(archive: Archive) -> None:
+    """The same as the CLI: there is no longer a dialog to show it."""
+    _write("Archive: " + str(archive.path))
+    _write("SHA-256: " + archive.sha256)
+    _write("Warning: the archive is not encrypted.")
+    if archive.skipped:
+        _write(
+            "Warning: a zip cannot hold these items, so they are not in it: "
+            + ", ".join(archive.skipped)
+        )
 
 
 def _now() -> datetime:

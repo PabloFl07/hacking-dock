@@ -126,6 +126,10 @@ ModalScreen { align: center middle; background: $scrim 78%; }
 .dialog.-danger { border: round $error; border-title-color: $error; }
 #new { width: 80; }
 #delete { width: 60; }
+/* The digest fits in one line, to be copied. */
+#archived { width: 80; }
+#archived .label { width: 10; }
+#skipped { max-height: 6; }
 .-message { width: 76; }
 .-confirm { width: 60; }
 #new-build { width: 60; }
@@ -141,6 +145,8 @@ ModalScreen { align: center middle; background: $scrim 78%; }
 .help { color: $dim; margin-left: 14; margin-bottom: 1; height: 1; }
 .help.-invalid { color: $error; }
 .row.-tight { margin-bottom: 0; }
+.row > .value { width: 1fr; }
+.dialog .-warning { color: $warning; }
 
 Input, Input:focus {
     border: none;

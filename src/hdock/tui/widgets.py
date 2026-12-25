@@ -26,10 +26,19 @@ STATE_STYLES = {
 
 # What can be done in each state: key, text and action. Enter comes first if it applies.
 ACTIONS = {
-    State.RUNNING: (("Enter", "Open a shell", "shell"), ("x", "Stop, closing its shells", "stop")),
-    State.STOPPED: (("Enter", "Start and open a shell", "shell"), ("s", "Start only", "start")),
-    State.NO_CONTAINER: (),
-    State.NO_WORKSPACE: (),
+    State.RUNNING: (
+        ("Enter", "Open a shell", "shell"),
+        ("x", "Stop, closing its shells", "stop"),
+        ("d", "Delete", "delete"),
+    ),
+    State.STOPPED: (
+        ("Enter", "Start and open a shell", "shell"),
+        ("s", "Start only", "start"),
+        ("a", "Archive to a zip", "archive"),
+        ("d", "Delete", "delete"),
+    ),
+    State.NO_CONTAINER: (("a", "Archive to a zip", "archive"), ("d", "Delete", "delete")),
+    State.NO_WORKSPACE: (("d", "Delete", "delete"),),
 }
 # While an action is under way, its name replaces the state.
 BUSY_STYLE = "$accent"
@@ -39,6 +48,20 @@ _NO_CONTAINER = (
     "Its container cannot be created again, but its files are kept. "
     "To go on, create an engagement with another ID."
 )
+
+
+def only_container(status: EngagementStatus) -> bool:
+    """Whether only its container can be deleted: the directory is missing or is not its own."""
+    return status.state == State.NO_WORKSPACE or status.foreign or status.mismatched
+
+
+def actions_for(status: EngagementStatus) -> tuple[tuple[str, str, str], ...]:
+    found = []
+    for key, label, action in ACTIONS[status.state]:
+        if action == "delete" and only_container(status):
+            label = "Delete the container"
+        found.append((key, label, action))
+    return tuple(found)
 
 
 def modes_text(modes: tuple[str, ...]) -> str:
@@ -239,11 +262,12 @@ class Detail(VerticalScroll, can_focus=False):
         self._show_parts(True)
         self.scroll_home(animate=False)
 
-    def show_state(self, state: State, busy: str | None) -> None:
+    def show_state(self, status: EngagementStatus, busy: str | None) -> None:
         """`busy` is the name of the action under way, if any: until it ends there are no others."""
+        state = status.state
         style = STATE_STYLES[state]
         text = state.value
-        actions = ACTIONS[state]
+        actions = actions_for(status)
         if busy is not None:
             style = BUSY_STYLE
             text = busy

@@ -21,11 +21,11 @@ from hdock.core import engagements, images, tools, workspaces
 from hdock.core.engagements import ActionResult, Engagement, EngagementStatus, ForeignDir, State
 from hdock.core.errors import HdockError, HostError, JournalError, PodmanError
 from hdock.core.images import Image
-from hdock.core.workspaces import Workspace
+from hdock.core.workspaces import Archive, Workspace
 from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
 from hdock.tui.build import STEPS
-from hdock.tui.dialogs import BuildScreen, ErrorScreen, NewScreen
+from hdock.tui.dialogs import ArchivedScreen, BuildScreen, DeleteScreen, ErrorScreen, NewScreen
 
 WIDE = (120, 34)
 NARROW = (80, 24)
@@ -69,6 +69,9 @@ class FakeCore:
         self.calls = []
         self.action_error = None
         self.result = ActionResult(changed=True)
+        # What `check_deletable` raises, and what the zip lacks.
+        self.check_error = None
+        self.skipped = ()
         # Function that runs in place of the shell.
         self.shell = lambda: True
 
@@ -91,6 +94,33 @@ class FakeCore:
         self.statuses.append(engagement(engagement_id, description=description))
         self.statuses.sort(key=lambda status: status.id)
 
+    def archive(self, engagement_id):
+        self._act("archive", engagement_id, None)
+        return Archive(Path("/zips") / (engagement_id + ".zip"), "9f" * 32, self.skipped)
+
+    def check_deletable(self, engagement_id):
+        if self.check_error is not None:
+            raise self.check_error
+        for status in self.statuses:
+            if status.id == engagement_id:
+                return Workspace(
+                    engagement_id,
+                    Path("/w"),
+                    status.state,
+                    timedelta(days=3),
+                    timedelta(hours=1),
+                    23,
+                    4_100_000,
+                )
+        return None
+
+    def delete(self, engagement_id):
+        self._act("delete", engagement_id, None)
+        self.statuses = [status for status in self.statuses if status.id != engagement_id]
+
+    def remove_container(self, engagement_id):
+        return self._act("remove_container", engagement_id, State.NO_CONTAINER)
+
     def open_shell(self, engagement_id, terminal, color_support, on_start):
         self.calls.append(("shell", engagement_id, terminal, color_support))
         running = self.shell()
@@ -101,7 +131,8 @@ class FakeCore:
         self.calls.append((name, engagement_id))
         if self.action_error is not None:
             raise self.action_error
-        self._change(engagement_id, state)
+        if state is not None:
+            self._change(engagement_id, state)
         return self.result
 
     def _change(self, engagement_id, state):
@@ -127,8 +158,10 @@ def core(monkeypatch):
     monkeypatch.setattr(engagements, "foreign_dirs", lambda: list(fake.foreign))
     monkeypatch.setattr(images, "list_all", lambda: list(fake.images))
     monkeypatch.setattr(workspaces, "describe", lambda status: fake.describe(status))
-    for name in ("create", "start", "stop", "open_shell"):
+    for name in ("create", "start", "stop", "open_shell", "remove_container"):
         monkeypatch.setattr(engagements, name, getattr(fake, name))
+    for name in ("archive", "check_deletable", "delete"):
+        monkeypatch.setattr(workspaces, name, getattr(fake, name))
     # Without a terminal, Textual cannot lend it.
     monkeypatch.setattr(HdockApp, "suspend", lambda self: _suspended())
     monkeypatch.setattr(images, "_now", lambda: NOW)
@@ -687,10 +720,18 @@ def test_tui_exits_with_the_code_of_the_interface(cli, monkeypatch):
 @pytest.mark.parametrize(
     ("state", "hints", "calls"),
     [
-        (State.RUNNING, ["Enter  Open a shell", "x      Stop"], ["shell", "stop"]),
-        (State.STOPPED, ["Enter  Start and open", "s      Start only"], ["shell", "start"]),
-        (State.NO_CONTAINER, [], []),
-        (State.NO_WORKSPACE, [], []),
+        (
+            State.RUNNING,
+            ["Enter  Open a shell", "x      Stop", "d      Delete"],
+            ["shell", "stop"],
+        ),
+        (
+            State.STOPPED,
+            ["Enter  Start and open", "s      Start only", "a      Archive", "d      Delete"],
+            ["shell", "start", "archive"],
+        ),
+        (State.NO_CONTAINER, ["a      Archive", "d      Delete"], ["archive"]),
+        (State.NO_WORKSPACE, ["d      Delete the container"], []),
     ],
 )
 @pytest.mark.parametrize("size", [WIDE, NARROW])
@@ -699,7 +740,8 @@ def test_each_state_has_its_actions(core, state, hints, calls, size):
 
     Case: `s` on an engagement without a container shows an error instead of doing nothing.
     Affects: tui.widgets.ACTIONS, tui.main_screen
-    How: every key in each state; the engagement goes back to it before the next key.
+    How: every key in each state; the engagement goes back to it before the next key. `d` only
+        opens a dialog, and Esc closes it.
     """
 
     async def scenario(terminal):
@@ -707,10 +749,12 @@ def test_each_state_has_its_actions(core, state, hints, calls, size):
         assert len(shown) == len(hints)
         for hint in hints:
             assert hint in terminal.text
-        for key in ("enter", "s", "x"):
+        for key in ("enter", "s", "x", "a", "d"):
             core.statuses = [engagement("lab-web", state)]
             await terminal.refresh()
             await terminal.press(key)
+            if terminal.app.screen is not terminal.main:
+                await terminal.press("escape")
         assert sorted(call[0] for call in core.calls) == sorted(calls)
 
     core.statuses = [engagement("lab-web", state)]
@@ -1641,3 +1685,411 @@ def test_build_panel_fits_the_terminal(core, builder, size):
         assert terminal.text.splitlines()[-1].rstrip().endswith("q Quit")
 
     use(scenario, size)
+
+
+@pytest.mark.parametrize("typed", ["", "lab-we", "LAB-WEB", "lab-web ", "lab-web2", "lab-demo"])
+def test_nothing_is_deleted_without_the_exact_name(core, typed):
+    """With anything but the exact name, Enter keeps the engagement and the button is disabled.
+
+    Case: the data of an engagement is lost with a typo or by pressing Enter.
+    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    How: names that are almost the right one, with the button, with Enter and with Esc.
+    """
+
+    async def scenario(terminal):
+        for way in ("click", "enter", "escape"):
+            await terminal.press("k", "j", "d")
+            dialog = terminal.app.screen
+            await terminal.type(typed)
+            assert dialog.query_one("#confirm").disabled
+            if way == "click":
+                await terminal.pilot.click("#confirm")
+                assert terminal.app.screen is dialog
+                await terminal.press("escape")
+            else:
+                await terminal.press(way)
+            assert terminal.app.screen is terminal.main
+        assert core.calls == []
+        assert len(core.statuses) == 2
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("way", ["enter", "click"])
+def test_engagement_is_deleted_with_its_name(core, way):
+    """The dialog shows what would be lost, and with the exact name it is deleted.
+
+    Case: the dialog shows the data of another engagement, or the deleted one is still listed.
+    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    How: the second one of the list, with Enter and with the button.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("j", "d")
+        text = terminal.text
+        assert "─ Delete lab-web ─" in text
+        for name, value in (
+            ("Created", "3 days ago"),
+            ("Last change", "1 hour ago"),
+            ("Contents", "23 files, 4.1 MB"),
+            ("Directory", "~/.local/share/hdock/workspaces/lab-web"),
+            ("Container", "stopped"),
+        ):
+            assert re.search("{} +{}".format(name, value), text)
+        assert "Anything in the container outside /workspace is lost" in text
+        await terminal.type("lab-web")
+        if way == "enter":
+            await terminal.press("enter")
+        else:
+            await terminal.pilot.click("#confirm")
+            await terminal.settle()
+        assert core.calls == [("delete", "lab-web")]
+        assert "lab-web: deleted" in terminal.text
+        assert terminal.selected == "lab-demo"
+        assert "2026-12-23" in terminal.text
+
+    use(scenario)
+
+
+@pytest.mark.parametrize(
+    ("state", "container", "archive"),
+    [
+        (State.RUNNING, True, False),
+        (State.STOPPED, True, True),
+        (State.NO_CONTAINER, False, True),
+    ],
+)
+def test_delete_dialog_depends_on_the_container(core, state, container, archive):
+    """The container is only mentioned if there is one, and a running one cannot be archived.
+
+    Case: "Archive first" on a running engagement always ends in an error.
+    Affects: tui.dialogs.DeleteScreen
+    How: each state that has a workspace.
+    """
+    core.statuses = [engagement("lab-web", state)]
+
+    async def scenario(terminal):
+        await terminal.press("d")
+        assert ("outside /workspace" in terminal.text) == container
+        assert bool(re.search(r"Container +" + state.value, terminal.text)) == container
+        assert ("Archive first" in terminal.text) == archive
+
+    use(scenario)
+
+
+def test_delete_dialog_opens_before_checking(core, monkeypatch):
+    """The dialog opens at once, but deletes nothing until it knows that it can.
+
+    Case: the check takes two seconds, and the name typed meanwhile reaches the main screen,
+        where its `x` stops the container.
+    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    How: a check that does not end until the exact name and Enter have been typed.
+    """
+    release = threading.Event()
+    check = core.check_deletable
+
+    def slow(engagement_id):
+        release.wait(10)
+        return check(engagement_id)
+
+    monkeypatch.setattr(workspaces, "check_deletable", slow)
+    core.statuses = [engagement("lab-x", State.RUNNING)]
+
+    async def scenario(terminal):
+        await terminal.pilot.press("d", *"lab-x", "enter")
+        dialog = terminal.app.screen
+        assert isinstance(dialog, DeleteScreen)
+        assert dialog.query_one("#confirm").disabled
+        assert core.calls == []
+        release.set()
+        await terminal.settle()
+        assert "23 files" in terminal.text
+        assert not dialog.query_one("#confirm").disabled
+        await terminal.press("enter")
+        assert core.calls == [("delete", "lab-x")]
+
+    try:
+        use(scenario)
+    finally:
+        release.set()
+
+
+def test_check_that_ends_at_once(core, monkeypatch):
+    """The result of the check is shown even if it is ready before anything else happens.
+
+    Case: a small workspace is measured before the dialog is drawn, and the TUI closes.
+    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    How: a check without a thread, which answers in the same call that asks for it.
+    """
+
+    def check(self, dialog, engagement_id):
+        self._checked(self.Checked(dialog, core.check_deletable(engagement_id), None))
+
+    monkeypatch.setattr(main_screen.MainScreen, "_check", check)
+
+    async def scenario(terminal):
+        await terminal.press("d")
+        assert "23 files, 4.1 MB" in terminal.text
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("error", [None, HdockError("too late")])
+def test_check_that_ends_after_closing_the_dialog(core, monkeypatch, error):
+    """If the dialog is closed before the check ends, its result is ignored.
+
+    Case: the error of a check that no longer matters closes the dialog opened afterwards.
+    Affects: tui.main_screen, tui.dialogs.DeleteScreen
+    How: a check that ends after Esc, with an error or without it, with the creation dialog open.
+    """
+    release = threading.Event()
+
+    core.check_error = error
+    check = core.check_deletable
+
+    def slow(engagement_id):
+        release.wait(10)
+        return check(engagement_id)
+
+    monkeypatch.setattr(workspaces, "check_deletable", slow)
+
+    async def scenario(terminal):
+        await terminal.pilot.press("d", "escape", "n")
+        release.set()
+        await terminal.settle()
+        assert isinstance(terminal.app.screen, NewScreen)
+        assert "too late" not in terminal.text
+
+    try:
+        use(scenario)
+    finally:
+        release.set()
+
+
+def test_what_cannot_be_deleted_says_why(core):
+    """If `core` refuses, its whole message is shown, and nothing is deleted.
+
+    Case: the dialog stays with "…" for ever, without saying that there are locked files.
+    Affects: tui.main_screen
+    How: a refusal with the commands that fix it.
+    """
+    core.check_error = HdockError("There are files your user cannot delete:\n  chmod -R u+rwX /w")
+
+    async def scenario(terminal):
+        await terminal.press("d")
+        assert isinstance(terminal.app.screen, ErrorScreen)
+        assert "chmod -R u+rwX /w" in terminal.text
+        await terminal.press("escape")
+        assert terminal.app.screen is terminal.main
+        assert core.calls == []
+
+    use(scenario)
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        engagement("lab-web", State.NO_WORKSPACE),
+        replace(engagement("lab-web", State.NO_WORKSPACE), foreign=True),
+        replace(engagement("lab-web", State.STOPPED), mismatched=True),
+        replace(engagement("lab-web", State.RUNNING), mismatched=True),
+    ],
+)
+def test_data_of_others_is_never_deleted(core, status):
+    """If the directory is missing or is not the container's, only the container is deleted.
+
+    Case: the files of another engagement, or of the user, are deleted with the container.
+    Affects: tui.widgets.only_container, tui.main_screen
+    How: each case; Enter, Esc, and then accepting.
+    """
+    core.statuses = [status]
+
+    async def scenario(terminal):
+        assert "Delete the container" in terminal.text
+        for key in ("enter", "escape"):
+            await terminal.press("d", key)
+            assert terminal.app.screen is terminal.main
+            assert core.calls == []
+        await terminal.press("d", "left", "enter")
+        assert core.calls == [("remove_container", "lab-web")]
+        assert "lab-web: container deleted" in terminal.text
+
+    use(scenario)
+
+
+def test_archive_shows_where_it_is_and_what_it_lacks(core):
+    """After archiving, a dialog shows the path, the digest and what is not in the zip.
+
+    Case: something is deleted because it was archived, and the zip did not have it.
+    Affects: tui.main_screen, tui.dialogs.ArchivedScreen
+    How: a zip that lacks a file with markup in its name; Enter closes and deletes nothing, and
+        the other button asks for the name, without offering to archive again.
+    """
+    core.skipped = ("lab-web/[red]a.sock",)
+
+    async def scenario(terminal):
+        await terminal.press("j", "a")
+        for expected in (
+            "/zips/lab-web.zip",
+            "9f" * 32,
+            "not encrypted",
+            "lab-web/[red]a.sock",
+        ):
+            assert expected in terminal.text
+        await terminal.press("enter")
+        assert terminal.app.screen is terminal.main
+        assert "archiving…" not in terminal.text
+        await terminal.press("a")
+        await terminal.pilot.click("#yes")
+        await terminal.settle()
+        assert isinstance(terminal.app.screen, DeleteScreen)
+        assert "Archive first" not in terminal.text
+        await terminal.press("enter")
+        assert [call[0] for call in core.calls] == ["archive", "archive"]
+
+    use(scenario)
+
+
+def test_archive_first_and_then_delete(core):
+    """From the delete dialog it can be archived first, and the name is still needed.
+
+    Case: archiving first deletes at the end without asking, or forgets about deleting.
+    Affects: tui.main_screen, tui.dialogs
+    How: with the exact name already typed before choosing to archive.
+    """
+
+    async def scenario(terminal):
+        await terminal.press("j", "d")
+        await terminal.type("lab-web")
+        await terminal.pilot.click("#archive")
+        await terminal.settle()
+        assert isinstance(terminal.app.screen, ArchivedScreen)
+        assert core.calls == [("archive", "lab-web")]
+        await terminal.press("right", "enter")
+        dialog = terminal.app.screen
+        assert isinstance(dialog, DeleteScreen)
+        assert dialog.query_one("#confirm").disabled
+        await terminal.type("lab-web")
+        await terminal.press("enter")
+        assert core.calls == [("archive", "lab-web"), ("delete", "lab-web")]
+        assert "lab-web: deleted" in terminal.text
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("key", ["a", "d"])
+def test_failed_archive_or_deletion_is_shown(core, key):
+    """The error is shown whole, and the engagement can be used again.
+
+    Case: the zip fails, and the dialog says that it is archived.
+    Affects: tui.main_screen
+    How: a failure in each action; afterwards, the engagement can be started.
+    """
+    core.action_error = HdockError("No space left.\nThe workspace has not changed.")
+
+    async def scenario(terminal):
+        await terminal.press("j", key)
+        if key == "d":
+            await terminal.type("lab-web")
+            await terminal.press("enter")
+        assert isinstance(terminal.app.screen, ErrorScreen)
+        assert "The workspace has not changed." in terminal.text
+        await terminal.press("escape")
+        core.action_error = None
+        await terminal.press("s")
+        assert core.calls[-1] == ("start", "lab-web")
+
+    use(scenario)
+
+
+def test_quitting_while_archiving_tells_where_it_is(core, monkeypatch, capsys):
+    """If the TUI is closed while archiving, the terminal shows the same as the CLI.
+
+    Case: the zip is somewhere, and nobody knows where or what it lacks.
+    Affects: tui.main_screen.MainScreen.finish
+    How: an archive that takes 0.3 seconds, and quitting meanwhile.
+    """
+    core.skipped = ("a.sock", "b.sock")
+    archive = core.archive
+
+    def slow(engagement_id):
+        time.sleep(0.3)
+        return archive(engagement_id)
+
+    monkeypatch.setattr(workspaces, "archive", slow)
+
+    async def quit_at_once(pilot):
+        terminal = Terminal(pilot.app, pilot)
+        await terminal.settle()
+        pilot.app._main.query_one("#engagements").select("lab-web")
+        pilot.app._main.action_archive()
+        pilot.app.exit()
+
+    HdockApp().run(headless=True, size=WIDE, auto_pilot=quit_at_once)
+    shown = capsys.readouterr().err
+    for expected in (
+        "Finishing: archiving lab-web…",
+        "Archive: /zips/lab-web.zip",
+        "SHA-256: " + "9f" * 32,
+        "not encrypted",
+        "a.sock, b.sock",
+    ):
+        assert expected in shown
+
+
+def test_dialog_under_another_one_closes_itself(core, builder, monkeypatch):
+    """What ends under another dialog closes its own dialog, not the one on top.
+
+    Case: a creation ends while the TUI asks about quitting: the question disappears, `q` stops
+        working and "Creating…" stays for ever.
+    Affects: tui.dialogs._LateScreen, tui.app
+    How: a slow creation during a build, with the question open when it ends.
+    """
+    release = threading.Event()
+    create = core.create
+
+    def slow(*values):
+        release.wait(10)
+        create(*values)
+
+    monkeypatch.setattr(engagements, "create", slow)
+
+    async def scenario(terminal):
+        await terminal.press("b", "enter", "n", *"new-lab")
+        await terminal.pilot.press("enter", "ctrl+q")
+        assert "Quitting cancels it." in terminal.text
+        release.set()
+        await terminal.settle()
+        assert "Quitting cancels it." in terminal.text
+        await terminal.press("escape")
+        assert terminal.app.screen is terminal.main
+        assert terminal.selected == "new-lab"
+        await terminal.press("q")
+        assert "Quitting cancels it." in terminal.text
+
+    try:
+        use(scenario)
+    finally:
+        release.set()
+
+
+def test_archive_and_delete_dialogs_fit_the_smallest_terminal(core):
+    """With the longest ID and many items out of the zip, the buttons are on the screen.
+
+    Case: at 80x24 the button to keep the engagement is below the edge.
+    Affects: tui.dialogs, hdock.tcss
+    How: an ID of 40 characters and thirty items.
+    """
+    name = "a" * 40
+    core.statuses = [engagement(name)]
+    core.skipped = tuple("{}/run/{}".format(name, number) for number in range(30))
+
+    async def scenario(terminal):
+        await terminal.press("a")
+        assert re.search(r"Close +Delete the engagement", terminal.text)
+        assert "9f" * 32 in terminal.text
+        await terminal.press("escape", "d")
+        assert re.search(r"Delete +Archive first +Keep it", terminal.text)
+        assert "─ Delete aaa" in terminal.text
+
+    use(scenario, NARROW)

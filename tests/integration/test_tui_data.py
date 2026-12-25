@@ -1,8 +1,9 @@
 """The TUI on top of the real `core`."""
 
 import asyncio
+import zipfile
 
-from hdock.core import engagements
+from hdock.core import engagements, paths
 from hdock.tui.app import HdockApp
 
 
@@ -74,3 +75,46 @@ def test_engagement_created_from_the_tui(cli, podman, lab, workspaces):
     assert created.description == "SMB"
     assert created.image_tag == "hdock:light-2026.12.22"
     assert podman.container("lab-one2")["State"] == "created"
+
+
+def test_archive_and_delete_from_the_tui(cli, podman, lab, workspaces, tmp_path, monkeypatch):
+    """What is archived in the TUI is a real zip, and what is deleted is gone.
+
+    Case: the TUI says that it was deleted, and the container or the files are still there.
+    Affects: tui.main_screen, tui.dialogs, core.workspaces
+    How: `d`, "Archive first" and the name, on an engagement with a container.
+    """
+    downloads = tmp_path / "zips"
+    downloads.mkdir()
+    monkeypatch.setattr(paths, "archive_dir", lambda: downloads)
+    (lab / "notes" / "finding.md").write_text("192.0.2.10", encoding="utf-8")
+
+    async def run():
+        app = HdockApp()
+        async with app.run_test(size=(120, 34)) as pilot:
+
+            async def settle():
+                for _ in range(2):
+                    while not all(action.reported for action in app._main._actions):
+                        await pilot.pause(0.01)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+
+            await settle()
+            await pilot.press("d")
+            await settle()
+            await pilot.click("#archive")
+            await settle()
+            assert lab.is_dir()
+            await pilot.click("#yes")
+            await settle()
+            await pilot.press(*"lab-one", "enter")
+            await settle()
+            return app._main.query_one("#engagements").selected
+
+    assert asyncio.run(run()) is None
+    assert not lab.exists()
+    assert podman.container("lab-one") is None
+    [file] = downloads.iterdir()
+    with zipfile.ZipFile(file) as saved:
+        assert saved.read("lab-one/notes/finding.md") == b"192.0.2.10"

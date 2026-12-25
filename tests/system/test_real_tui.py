@@ -141,3 +141,24 @@ def test_real_build_is_stopped(tui, way, request):
     assert ("Stopping the build" in tui.text) == (way == "quit")
     assert builds_under_way() == []
     assert podman("images", "--all", "--quiet").stdout == before
+
+
+def test_real_engagement_is_deleted(tui, real):
+    """Deleting a running engagement from the TUI leaves neither its container nor its files.
+
+    Case: Podman does not delete a running container, and the files are lost without it.
+    Affects: tui.main_screen, core.workspaces.delete
+    How: `s`, `d` and the name; the name is typed at once, before the check ends.
+    """
+    tui.expect("Start only")
+    # Until its new state is read, the row does not accept another action.
+    tui.expect_new("Stop, closing its", lambda: tui.send("s"))
+    tui.expect_new("Type lab-one", lambda: tui.send("d"))
+    tui.send("lab-one")
+    # What would be lost: until it is known, it cannot be deleted.
+    tui.expect(" files, ")
+    tui.expect_new("lab-one: deleted", lambda: tui.send("\r"))
+    assert not tui.workspace.exists()
+    assert real.container("lab-one") is None
+    tui.send("q")
+    assert tui.wait() == 0

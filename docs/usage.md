@@ -96,7 +96,7 @@ hdock create lab-demo --modes light --description "Test lab"
 - The container stays stopped until you open a shell. If anything fails, nothing is left half done.
 - `--scope FILE` copies a `scope.yaml` that you have already prepared. If there is any mistake in it, nothing is created.
 
-`start` and `shell` check `engagement.yaml` and `scope.yaml`, and refuse if there is anything wrong. They list everything to fix at once.
+`start` and `shell` check `engagement.yaml` and `scope.yaml`, and refuse if there is anything wrong. They list everything to fix at once. Texts with control characters are not accepted, because they could change your terminal on being shown.
 
 ### Create an audit
 
@@ -207,6 +207,7 @@ hdock archive lab-demo --dest /media/usb
 - It creates `lab-demo-<date>T<time>.zip` in Downloads, in the `archive_dir` directory of the [configuration](#8-configuration-and-customization), or in the one you specify. It never overwrites another file.
 - It checks that the zip is identical to the original before offering to delete anything, and shows its SHA-256.
 - **The zip is not encrypted.**
+- File names that are not UTF-8, common in files that come from Windows, do not fit in a zip. They are written with their strange bytes visible, such as `shot\xe9.png`, and `archive` lists them. The original files do not change.
 - It does not save what is in the container outside `/workspace`.
 
 To look inside a zip, extract it wherever you like. If you extract it with its original name into the workspaces directory, `hdock ls` shows it as `no container`.
@@ -383,6 +384,7 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock rm ID --data` | Deletes the container and the data |
 | `hdock prune` | Reviews the engagements without a container, one at a time |
 | `hdock tui` | Opens the [terminal interface](#9-the-terminal-interface) |
+| `hdock --version` | Shows the version |
 
 | Exit code | Meaning |
 |---|---|

@@ -132,7 +132,7 @@ ModalScreen { align: center middle; background: $scrim 78%; }
 /* The digest fits in one line, to be copied. */
 #archived { width: 80; }
 #archived .label { width: 10; }
-#skipped { max-height: 6; }
+#items { max-height: 7; }
 .-message { width: 76; }
 .-confirm { width: 60; }
 #new-build { width: 60; }

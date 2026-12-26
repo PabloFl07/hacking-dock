@@ -24,6 +24,11 @@ def file(tmp_path):
         (b"a: \xff", "not valid YAML"),
         (b"a: " + b"[" * 100_000, "not valid YAML"),
         (b"a: !!python/object/apply:os.getcwd []", "not valid YAML"),
+        (b"a: !!bool potato", "does not fit its type"),
+        (b"a: !!int ''", "does not fit its type"),
+        (b"a: !!float ''", "does not fit its type"),
+        (b"a: !!timestamp ''", "does not fit its type"),
+        (b"a: !!set [1]", "does not fit its type"),
         (b"", "has no fields"),
         (b"- a", "has no fields"),
         (b"#" * 1_000_001, "too large"),
@@ -36,7 +41,8 @@ def test_unusable_file_says_why(file, content, reason):
         program in the container hangs `hdock ls` or runs code on the host.
     Affects: core.documents.read
     How: repeated keys, an alias, broken YAML, another encoding, an impossible date, thousands
-        of nested lists, a Python object, no fields and more than 1 MB.
+        of nested lists, a Python object, values that do not fit their tag, no fields and more
+        than 1 MB.
     """
     file.write_bytes(content)
     with pytest.raises(HdockError, match=reason):
@@ -81,6 +87,38 @@ def test_failed_write_keeps_the_previous_file(file, monkeypatch):
         documents.write(file, {"a": 2})
     assert file.read_text(encoding="utf-8") == "a: 1\n"
     assert list(file.parent.iterdir()) == [file]
+
+
+@pytest.mark.parametrize(
+    ("text", "accepted"),
+    [
+        ("Café 👩‍💻\n\tsecond line", True),
+        ("a\x1b[2J", False),
+        ("a\x07", False),
+        ("a\x9b2J", False),
+        ("a\r", False),
+        ("a\x00", False),
+        ("a\ud800", False),
+    ],
+)
+def test_text_that_would_change_the_terminal_is_a_problem(file, text, accepted):
+    """A text with control characters is not accepted, alone or in a list.
+
+    Case: `hdock ls` writes to the clipboard, or fails, because of what is in a description.
+    Affects: core.documents.Table.text, core.documents.Table.texts
+    How: letters, an emoji of several pieces, a line break and a tab; then an escape, a bell,
+        the escape of a single character, a carriage return, a null and half a character.
+    """
+    report = documents.Report("data.yaml")
+    table = documents.Table({"one": text, "many": ["fine", text]}, "", report)
+    found = (table.text("one"), table.texts("many"))
+    if accepted:
+        assert found == (text, ("fine", text))
+        assert report.problems == []
+    else:
+        assert found == (None, ("fine",))
+        assert [problem.field for problem in report.problems] == ["one", "many[1]"]
+        assert all("control characters" in problem.text for problem in report.problems)
 
 
 def test_messages_do_not_carry_control_characters(file):

@@ -216,6 +216,7 @@ def create(
             expected_end=audit.expected_end,
             authorization=audit.authorization,
         )
+    metadata.check_texts(engagement)
     marker = _Marker(str(uuid.uuid4()), engagement.created_at)
     paths.ensure_base_dirs()
     with TemporaryDirectory(prefix=constants.APP_NAME + "-create-") as directory:

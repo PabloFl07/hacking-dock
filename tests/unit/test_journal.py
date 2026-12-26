@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import hdock
 from hdock.core import journal
 from hdock.core.errors import JournalError
 
@@ -13,6 +14,7 @@ def workspace(tmp_path, monkeypatch):
     zone = timezone(timedelta(hours=1))
     moment = datetime(2026, 12, 22, 13, 40, 0, 987654, tzinfo=zone)
     monkeypatch.setattr(journal, "_now", lambda: moment)
+    monkeypatch.setattr(hdock, "version", lambda: "0.0.1")
     return tmp_path
 
 
@@ -31,9 +33,9 @@ def test_records_are_appended_in_order(workspace):
     journal.record(workspace, "start", "error", {})
     assert read_lines(workspace) == [
         '{"ts":"2026-12-22T13:40:00+01:00","action":"create","result":"ok",'
-        '"operator":"tester","detail":{"image":"hdock:light-2026.12.22"}}',
+        '"operator":"tester","version":"0.0.1","detail":{"image":"hdock:light-2026.12.22"}}',
         '{"ts":"2026-12-22T13:40:00+01:00","action":"start","result":"error",'
-        '"operator":"tester","detail":{}}',
+        '"operator":"tester","version":"0.0.1","detail":{}}',
     ]
 
 

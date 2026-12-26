@@ -248,6 +248,8 @@ class MainScreen(Screen[None]):
             )
         except HdockError as error:
             self.post_message(self.Failed(error, settled))
+        except Exception as error:
+            self.post_message(self.Failed(_unexpected(error), settled))
 
     @on(Loaded)
     def _loaded(self, event: Loaded) -> None:
@@ -707,6 +709,8 @@ class MainScreen(Screen[None]):
                 problem = str(_unexpected(error))
             finally:
                 signal.signal(signal.SIGINT, handler)
+        # Its files have probably changed, although nothing else has.
+        self._detailed = None
         if problem is not None:
             self._show_error(problem)
             return
@@ -939,6 +943,11 @@ def _write_archive(archive: Archive) -> None:
         _write(
             "Warning: a zip cannot hold these items, so they are not in it: "
             + ", ".join(archive.skipped)
+        )
+    if archive.renamed:
+        _write(
+            "Warning: a zip cannot hold these names, so they are written like this: "
+            + ", ".join(archive.renamed)
         )
 
 

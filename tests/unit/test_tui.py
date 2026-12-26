@@ -75,6 +75,7 @@ class FakeCore:
         # What `check_deletable` raises, and what the zip lacks.
         self.check_error = None
         self.skipped = ()
+        self.renamed = ()
         # Function that runs in place of the shell.
         self.shell = lambda: True
         # What starting the container gave before the shell.
@@ -101,7 +102,9 @@ class FakeCore:
 
     def archive(self, engagement_id):
         self._act("archive", engagement_id, None)
-        return Archive(Path("/zips") / (engagement_id + ".zip"), "9f" * 32, self.skipped)
+        return Archive(
+            Path("/zips") / (engagement_id + ".zip"), "9f" * 32, self.skipped, self.renamed
+        )
 
     def check_deletable(self, engagement_id):
         if self.check_error is not None:
@@ -460,6 +463,52 @@ def test_refresh_without_changes_does_not_measure_again(core):
         await terminal.refresh()
         assert core.measured == ["lab-demo", "lab-demo"]
         assert "running" not in terminal.text
+
+    use(scenario)
+
+
+@pytest.mark.parametrize("error", [None, HdockError("It was cut off.")])
+def test_files_are_measured_again_after_the_shell(core, error):
+    """On coming back from a shell, the files are counted again.
+
+    Case: five captures are saved, and the detail goes on showing the figures from before.
+    Affects: tui.main_screen.MainScreen.action_shell
+    How: a shell in a running engagement, which stays the same; it ends well and with an error.
+    """
+
+    def shell():
+        if error is not None:
+            raise error
+        return True
+
+    core.shell = shell
+
+    async def scenario(terminal):
+        assert core.measured == ["lab-demo"]
+        await terminal.press("enter")
+        if error is not None:
+            await terminal.press("escape")
+        assert core.measured == ["lab-demo", "lab-demo"]
+        assert "11, 1.2 MB" in terminal.text
+
+    use(scenario)
+
+
+def test_unexpected_error_while_reading_does_not_close_the_tui(core):
+    """An error nobody foresaw is shown, and the last data stays.
+
+    Case: a strange file in a workspace closes the TUI with a traceback.
+    Affects: tui.main_screen.MainScreen
+    How: reading the list raises a KeyError after having worked once.
+    """
+
+    async def scenario(terminal):
+        core.error = KeyError("potato")
+        await terminal.refresh()
+        assert isinstance(terminal.app.screen, ErrorScreen)
+        assert "potato" in terminal.text
+        await terminal.press("escape")
+        assert "lab-web" in terminal.text
 
     use(scenario)
 
@@ -2045,10 +2094,12 @@ def test_archive_shows_where_it_is_and_what_it_lacks(core):
 
     Case: something is deleted because it was archived, and the zip did not have it.
     Affects: tui.main_screen, tui.dialogs.ArchivedScreen
-    How: a zip that lacks a file with markup in its name; Enter closes and deletes nothing, and
-        the other button asks for the name, without offering to archive again.
+    How: a zip that lacks a file with markup in its name and has another one renamed; Enter
+        closes and deletes nothing, and the other button asks for the name, without offering to
+        archive again.
     """
     core.skipped = ("lab-web/[red]a.sock",)
+    core.renamed = (r"lab-web/b\xe9",)
 
     async def scenario(terminal):
         await terminal.press("j", "a")
@@ -2057,6 +2108,7 @@ def test_archive_shows_where_it_is_and_what_it_lacks(core):
             "9f" * 32,
             "not encrypted",
             "lab-web/[red]a.sock",
+            r"lab-web/b\xe9",
         ):
             assert expected in terminal.text
         await terminal.press("enter")
@@ -2133,6 +2185,7 @@ def test_quitting_while_archiving_tells_where_it_is(core, monkeypatch, capsys):
     How: an archive that takes 0.3 seconds, and quitting meanwhile.
     """
     core.skipped = ("a.sock", "b.sock")
+    core.renamed = (r"c\xe9",)
     archive = core.archive
 
     def slow(engagement_id):
@@ -2156,6 +2209,7 @@ def test_quitting_while_archiving_tells_where_it_is(core, monkeypatch, capsys):
         "SHA-256: " + "9f" * 32,
         "not encrypted",
         "a.sock, b.sock",
+        r"c\xe9",
     ):
         assert expected in shown
 
@@ -2201,11 +2255,12 @@ def test_archive_and_delete_dialogs_fit_the_smallest_terminal(core):
 
     Case: at 80x24 the button to keep the engagement is below the edge.
     Affects: tui.dialogs, hdock.tcss
-    How: an ID of 40 characters and thirty items.
+    How: an ID of 40 characters and thirty items of each kind.
     """
     name = "a" * 40
     core.statuses = [engagement(name)]
     core.skipped = tuple("{}/run/{}".format(name, number) for number in range(30))
+    core.renamed = core.skipped
 
     async def scenario(terminal):
         await terminal.press("a")

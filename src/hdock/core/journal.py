@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import hdock
 from hdock.core import confined, paths
 from hdock.core.errors import HdockError, JournalError
 
@@ -26,7 +27,8 @@ def record(workspace: Path, action: str, result: str, detail: dict[str, Any]) ->
     if result not in RESULTS:
         raise ValueError("Unknown result: {}".format(result))
 
-    line = _line(action, result, {"operator": paths.operator(), "detail": detail})
+    fields = {"operator": paths.operator(), "version": hdock.version(), "detail": detail}
+    line = _line(action, result, fields)
     try:
         confined.append(workspace, _MANAGEMENT_LOG, line)
     except HdockError as error:

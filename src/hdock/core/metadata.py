@@ -152,7 +152,28 @@ def identify_document(file: Path) -> Authorization:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
     except OSError as error:
         raise HdockError("Cannot read {}: {}".format(file, error.strerror)) from error
-    return Authorization(document=path.name, sha256=digest)
+    return Authorization(document=parse_text(path.name), sha256=digest)
+
+
+def parse_text(text: str) -> str:
+    """Raises `UsageError` if hdock would not accept it when reading the file."""
+    if not documents.is_showable(text):
+        raise UsageError("{} {}".format(shown(text), documents.NOT_SHOWABLE))
+    return text
+
+
+def check_texts(engagement: Engagement) -> None:
+    """The same, with everything the user writes in an engagement."""
+    authorization = engagement.authorization
+    for text in (
+        engagement.description,
+        engagement.client,
+        authorization.document,
+        authorization.signer,
+        authorization.emergency_contact,
+    ):
+        if text is not None:
+            parse_text(text)
 
 
 def parse_day(text: str, not_before: date | None = None) -> date:

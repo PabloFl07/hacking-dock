@@ -7,6 +7,7 @@ import errno
 import os
 import secrets
 import stat
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -19,6 +20,9 @@ from hdock.core.errors import HdockError
 # Far more than anyone writes by hand: it only avoids filling the memory.
 _MAX_SIZE = 1_000_000
 _MAX_SHOWN = 60
+
+# What to say of a text that is not `is_showable`.
+NOT_SHOWABLE = "has control characters, which could change the terminal"
 
 
 @dataclass(frozen=True)
@@ -76,20 +80,26 @@ class Table:
 
     def text(self, key: str, required: bool = False) -> str | None:
         value = self._value(key, required)
-        if value is None or isinstance(value, str):
-            return value
-        self._report.problem(self.path(key), "must be text. Write it in quotes")
-        return None
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            self._report.problem(self.path(key), "must be text. Write it in quotes")
+            return None
+        if not is_showable(value):
+            self._report.problem(self.path(key), NOT_SHOWABLE)
+            return None
+        return value
 
     def texts(self, key: str) -> tuple[str, ...]:
         found = []
         for position, value in enumerate(self.entries(key)):
-            if isinstance(value, str) and value.strip():
-                found.append(value)
+            field = "{}[{}]".format(self.path(key), position)
+            if not isinstance(value, str) or not value.strip():
+                self._report.problem(field, "must be text. Write it in quotes")
+            elif not is_showable(value):
+                self._report.problem(field, NOT_SHOWABLE)
             else:
-                self._report.problem(
-                    "{}[{}]".format(self.path(key), position), "must be text. Write it in quotes"
-                )
+                found.append(value)
         return tuple(found)
 
     def moment(self, key: str, required: bool = False) -> datetime | None:
@@ -218,9 +228,15 @@ def parse(content: bytes) -> dict[Any, Any]:
         # It decodes the start of the file on being created.
         loader = _Loader(content)
         found = loader.get_single_data()
-    # ValueError: a date such as 2026-13-40. RecursionError: thousands of nested lists.
-    except (yaml.YAMLError, ValueError, RecursionError) as error:
+    # ValueError: a date such as 2026-13-40.
+    except (yaml.YAMLError, ValueError) as error:
         raise HdockError("it is not valid YAML: {}".format(error)) from error
+    # PyYAML fails in any way when a value does not fit its tag, as in `!!bool x`, or with
+    # thousands of nested lists. None of them can prevent reading the other engagements.
+    except Exception as error:
+        raise HdockError(
+            "it is not valid YAML: a value does not fit its type, or there are too many levels"
+        ) from error
     finally:
         if loader is not None:
             loader.dispose()
@@ -247,6 +263,15 @@ def write_bytes(file: Path, content: bytes) -> None:
         raise HdockError("Cannot write {}: {}".format(file, error.strerror)) from error
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def is_showable(text: str) -> bool:
+    """Whether it can be written to the terminal as it is. Line breaks and tabs are fine."""
+    for character in text:
+        # Cs: half a character, which cannot be written anywhere.
+        if unicodedata.category(character) in ("Cc", "Cs") and character not in "\n\t":
+            return False
+    return True
 
 
 def shown(value: str) -> str:

@@ -24,6 +24,7 @@ build-backend = "uv_build"
 dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
 ]
 poc = [
@@ -60,4 +61,5 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 markers = ["podman: needs real Podman"]
-addopts = "-m 'not podman'"
+# Spread over several processes. `tests/conftest.py` prevents it with real Podman.
+addopts = "-m 'not podman' --numprocesses=auto --maxprocesses=12"

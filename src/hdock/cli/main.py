@@ -11,6 +11,7 @@ from typing import Annotated, NoReturn
 
 import typer
 
+import hdock
 from hdock.constants import APP_NAME, MAX_IMAGE_AGE_DAYS
 from hdock.core import (
     engagements,
@@ -94,10 +95,25 @@ def _fail(message: str, exit_code: int) -> None:
     sys.exit(exit_code)
 
 
+def _show_version(asked: bool) -> None:
+    if asked:
+        typer.echo("{} {}".format(APP_NAME, hdock.version()))
+        raise typer.Exit
+
+
 @app.callback()
 def _global_options(
     debug: Annotated[
         bool, typer.Option("--debug", help="Show the Python traceback if there is an error.")
+    ] = False,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            help="Show the version and exit.",
+            is_eager=True,
+            callback=_show_version,
+        ),
     ] = False,
 ) -> None:
     global _debug
@@ -281,6 +297,7 @@ def create(
     paths.validate_engagement_id(engagement_id)
     if authorization is not None and kind != Kind.AUDIT:
         raise UsageError("--authorization is only for audits. Add --type audit.")
+    metadata.parse_text(description)
     mode_list = None
     if modes is not None:
         mode_list = modes.split(",")
@@ -467,6 +484,11 @@ def archive(
     _warn("the archive is not encrypted.")
     if result.skipped:
         _warn("a zip cannot hold these items, so they are not in it: " + ", ".join(result.skipped))
+    if result.renamed:
+        _warn(
+            "a zip cannot hold these names, so they are written like this: "
+            + ", ".join(result.renamed)
+        )
     if not _offer_deletion_after_archive(engagement_id):
         typer.echo("The engagement is kept: " + str(paths.workspace_dir(engagement_id)))
 
@@ -678,7 +700,7 @@ def _listed(problems: Sequence[Problem]) -> str:
 def _ask_audit_details(document: Authorization) -> AuditDetails:
     """Asks for what an audit needs. The document only if it was not given."""
     typer.echo("Press Enter to leave anything empty and fill it in later.", err=True)
-    client = _ask("Client:").strip() or None
+    client = _ask_until_valid("Client:", metadata.parse_text)
     start = _ask_until_valid("Start date (YYYY-MM-DD):", metadata.parse_day)
     expected_end = _ask_until_valid(
         "Expected end date (YYYY-MM-DD):",
@@ -690,8 +712,8 @@ def _ask_audit_details(document: Authorization) -> AuditDetails:
             lambda answer: metadata.identify_document(Path(answer)),
         )
         document = found or document
-    signer = _ask("Who signs it (name and position):").strip() or None
-    contact = _ask("Emergency contact (name and phone):").strip() or None
+    signer = _ask_until_valid("Who signs it (name and position):", metadata.parse_text)
+    contact = _ask_until_valid("Emergency contact (name and phone):", metadata.parse_text)
     return AuditDetails(
         client=client,
         start=start,

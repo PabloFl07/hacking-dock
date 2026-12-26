@@ -332,6 +332,12 @@ def _fact(name: str, value: str, value_id: str) -> Horizontal:
     )
 
 
+def _items(title: str, names: tuple[str, ...]) -> ComposeResult:
+    if names:
+        yield Static(title, classes="-warning")
+        yield Static("\n".join(names), markup=False)
+
+
 class ArchivedScreen(ModalScreen[bool]):
     """Where the zip is and what it lacks. Returns whether to go on to delete the engagement."""
 
@@ -351,12 +357,17 @@ class ArchivedScreen(ModalScreen[bool]):
                 yield _fact("Archive", self._path, "zip")
                 yield _fact("SHA-256", self._archive.sha256, "sha256")
             yield Static("The archive is not encrypted.", classes="row -warning")
-            if self._archive.skipped:
-                yield Static(
-                    "A zip cannot hold these items, so they are not in it:", classes="-warning"
-                )
-                with VerticalScroll(id="skipped", classes="row"):
-                    yield Static("\n".join(self._archive.skipped), markup=False)
+            if self._archive.skipped or self._archive.renamed:
+                # Together, so that the arrows move all of it.
+                with VerticalScroll(id="items", classes="row"):
+                    yield from _items(
+                        "A zip cannot hold these items, so they are not in it:",
+                        self._archive.skipped,
+                    )
+                    yield from _items(
+                        "A zip cannot hold these names, so they are written like this:",
+                        self._archive.renamed,
+                    )
             with Horizontal(classes="buttons"):
                 yield Button("Close", id="close")
                 if self._deletable:

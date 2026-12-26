@@ -116,7 +116,7 @@ In addition, no program is run through a shell: arguments always go in a list. T
 - **The actions** use their own threads instead of Textual workers. On quitting, Textual cancels the workers that have not started yet, and the action would be lost. The command waits for them to finish.
 - **The build** only adds lines to a queue, which the screen empties with a timer. That way it goes on while a shell is open. It is cancelled by raising an exception from its callback.
 
-The data is read again every 5 seconds and after each action, but not under a dialog. It is never treated as markup, because `engagement.yaml` can be edited from the container.
+The data is read again every 5 seconds and after each action, but not under a dialog. The files are measured only when the selection or its state changes and on coming back from a shell, because it goes through all of them. It is never treated as markup, because `engagement.yaml` can be edited from the container.
 
 ## 4. The image
 
@@ -198,6 +198,8 @@ The command log uses zsh's `preexec` and `precmd` hooks:
 
 Nothing in `logs/` is reached through a link: from the container, `logs/` could be changed for one to a directory of the user's. `confined.py` opens each directory from the previous one, and an action that finds a link fails.
 
+Each line of `management.log` has the operator and the version of `hdock`.
+
 **The scope** has a line in `management.log` for each version, with its SHA-256, the previous one, the operator and the reason. Its copy is in `logs/scope/<sha256>.yaml`. `start` and `shell` compare `scope.yaml` with the last one recorded:
 
 | Situation | What they do |
@@ -272,6 +274,8 @@ Archiving and deleting never follow symbolic links, and before starting they che
 | Integration (`tests/integration`) | Temporary files and a simulated Podman | `uv run pytest` |
 | System (`tests/system`) | Real Podman and images | `uv run pytest -m podman` |
 | Acceptance (`tests/acceptance`) | The complete walkthrough, with real Podman | `uv run pytest -m podman` |
+
+`uv run pytest` spreads the tests over up to 12 processes. The ones that use real Podman always run in a single one, because they share an image: `tests/conftest.py` makes sure of it.
 
 The ones that use real Podman work with `hdock-test` names and delete only what they create. `tests/benchmark.py` measures performance and marks whatever exceeds its limit.
 

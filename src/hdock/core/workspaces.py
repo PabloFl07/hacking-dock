@@ -12,10 +12,10 @@ import stat
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from hdock.constants import APP_NAME
-from hdock.core import engagements, journal, paths
+from hdock.core import documents, engagements, journal, paths
 from hdock.core.engagements import EngagementStatus, State
 from hdock.core.errors import HdockError, JournalError
 
@@ -41,11 +41,15 @@ class Workspace:
 
 @dataclass(frozen=True)
 class Archive:
-    """`skipped` is what a zip cannot hold, such as sockets."""
+    """`skipped` is what a zip cannot hold, such as sockets.
+
+    `renamed` is how the names that are not UTF-8 are written in the zip. Both are safe to show.
+    """
 
     path: Path
     sha256: str
     skipped: tuple[str, ...]
+    renamed: tuple[str, ...] = ()
 
 
 def list_all() -> list[Workspace]:
@@ -131,7 +135,7 @@ def archive(engagement_id: str, destination: Path | None = None) -> Archive:
     target = _free_name(directory, engagement_id)
     partial = target.with_name(".{}.{}.partial".format(target.name, secrets.token_hex(4)))
     try:
-        expected, skipped = _write_zip(workspace.path, partial)
+        expected, skipped, renamed = _write_zip(workspace.path, partial)
         _verify_zip(partial, expected)
         with partial.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
@@ -150,7 +154,7 @@ def archive(engagement_id: str, destination: Path | None = None) -> Archive:
         raise JournalError(
             "The archive {} was created, but there is no record of it.\n{}".format(target, error)
         ) from error
-    return Archive(target, digest, skipped)
+    return Archive(target, digest, skipped, renamed)
 
 
 def _seniority(workspace: Workspace) -> timedelta:
@@ -260,15 +264,59 @@ def _free_name(directory: Path, engagement_id: str) -> Path:
     return target
 
 
-def _write_zip(workspace: Path, file: Path) -> tuple[dict[str, str], tuple[str, ...]]:
-    """Writes the zip. Returns the sha256 of each entry and what was not saved."""
+class _ZipNames:
+    """The name in the zip of each item of a workspace.
+
+    A name that is not UTF-8 does not fit in a zip: its strange bytes are written as `\\xe9`.
+    """
+
+    def __init__(self, workspace: Path, items: list[tuple[Path, os.stat_result]]) -> None:
+        self._names = {workspace: workspace.name}
+        # Each directory with the names in use, so as not to repeat one.
+        self._used = {}
+        for path, _ in items:
+            self._used.setdefault(path.parent, set()).add(path.name)
+        self.renamed = []
+
+    def of(self, path: Path) -> str:
+        if path not in self._names:
+            name = _legible(path.name)
+            if name != path.name:
+                name = self._free(path.parent, name)
+            self._names[path] = self.of(path.parent) + "/" + name
+            if name != path.name:
+                self.renamed.append(self._names[path])
+        return self._names[path]
+
+    def _free(self, parent: Path, name: str) -> str:
+        used = self._used.setdefault(parent, set())
+        free = PurePath(name)
+        number = 2
+        while free.name in used:
+            free = PurePath(name).with_stem("{}.{}".format(PurePath(name).stem, number))
+            number += 1
+        used.add(free.name)
+        return free.name
+
+
+def _legible(name: str) -> str:
+    # Python keeps the bytes that are not UTF-8 as half characters.
+    return os.fsencode(name).decode("utf-8", errors="backslashreplace")
+
+
+def _write_zip(
+    workspace: Path, file: Path
+) -> tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]:
+    """Writes the zip. Returns the sha256 of each entry, what was not saved and what was renamed."""
     digests = {}
     skipped = []
+    items = _walk(workspace)
+    names = _ZipNames(workspace, items)
     descriptor = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "wb") as output:
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
-            for path, info in [(workspace, workspace.lstat()), *_walk(workspace)]:
-                name = str(path.relative_to(workspace.parent))
+            for path, info in [(workspace, workspace.lstat()), *items]:
+                name = names.of(path)
                 if stat.S_ISLNK(info.st_mode):
                     digests[name] = _add_link(target, path, name, info)
                 elif stat.S_ISDIR(info.st_mode):
@@ -282,7 +330,12 @@ def _write_zip(workspace: Path, file: Path) -> tuple[dict[str, str], tuple[str, 
         # The original may be deleted afterwards: this has to be on disk by then.
         output.flush()
         os.fsync(output.fileno())
-    return digests, tuple(skipped)
+    renamed = [name for name in names.renamed if name not in skipped]
+    return digests, _printable(skipped), _printable(renamed)
+
+
+def _printable(names: list[str]) -> tuple[str, ...]:
+    return tuple(documents.printable(name) for name in names)
 
 
 def _add_file(target: zipfile.ZipFile, path: Path, name: str) -> str:

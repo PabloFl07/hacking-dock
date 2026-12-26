@@ -19,6 +19,17 @@ from hdock.core import workspaces as workspaces_module
 _FORBIDDEN = {"podman", "sudo", "pacman"}
 _REAL_POPEN = subprocess.Popen
 
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config):
+    """The tests with real Podman share an image and clean up after themselves: one process only.
+
+    It runs before the one of pytest-xdist, which reads this option.
+    """
+    if config.option.markexpr.strip() != "not podman":
+        config.option.numprocesses = 0
+
+
 Outcome = namedtuple("Outcome", ["code", "out", "err"])
 
 

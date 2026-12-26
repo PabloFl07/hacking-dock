@@ -231,6 +231,57 @@ def test_unsupported_items_are_named_before_deleting(cli, finished, downloads, m
     assert result.err.index("service.sock") < result.err.index("type its name")
 
 
+def test_names_that_do_not_fit_in_a_zip_are_rewritten(cli, finished, downloads, tmp_path):
+    """Names that are not UTF-8 are written another way, without losing or mixing anything.
+
+    Case: a file brought from Windows prevents archiving, or takes the place of another.
+    Affects: core.workspaces.archive
+    How: a file whose new name is taken by another, a directory with something inside and a
+        link; it is extracted with the unzip program. The original does not change.
+    """
+    evidence = finished / "evidence"
+    (evidence / "shot\udce9.png").write_bytes(b"strange")
+    (evidence / r"shot\xe9.png").write_bytes(b"normal")
+    (evidence / "dir\udcff").mkdir()
+    (evidence / "dir\udcff/inside\udce9").write_bytes(b"inside")
+    (evidence / "dir\udcff/plain").write_bytes(b"plain")
+    (evidence / "link\udce9").symlink_to("capture.txt")
+    result = cli("archive", "lab-one", answers="\n", terminal=True)
+    assert result.code == 0
+    file = next(downloads.iterdir())
+    subprocess.run(["unzip", "-q", str(file), "-d", str(tmp_path)], check=True)
+    extracted = tmp_path / "lab-one/evidence"
+    assert (extracted / r"shot\xe9.png").read_bytes() == b"normal"
+    assert (extracted / r"shot\xe9.2.png").read_bytes() == b"strange"
+    assert (extracted / r"dir\xff/inside\xe9").read_bytes() == b"inside"
+    assert (extracted / r"dir\xff/plain").read_bytes() == b"plain"
+    assert (extracted / r"link\xe9").readlink().name == "capture.txt"
+    for name in (r"shot\xe9.2.png", r"dir\xff", r"dir\xff/inside\xe9", r"link\xe9"):
+        assert "lab-one/evidence/" + name in result.err
+    assert "plain" not in result.err
+    assert (evidence / "shot\udce9.png").read_bytes() == b"strange"
+
+
+def test_names_cannot_send_codes_to_the_terminal(cli, finished, downloads, monkeypatch):
+    """The names that `archive` lists are shown without control characters.
+
+    Case: a file created in the container hides that it is not in the zip.
+    Affects: core.workspaces.archive, cli.archive
+    How: a socket and a name that is not UTF-8, both with an escape.
+    """
+    (finished / "x\x1b[2J\udce9").touch()
+    with socket.socket(socket.AF_UNIX) as server:
+        with monkeypatch.context() as patch:
+            patch.chdir(finished)
+            server.bind("y\x1b[2J\udce9")
+        result = cli("archive", "lab-one")
+    assert result.code == 0
+    assert "\x1b" not in result.err
+    assert r"lab-one/x\x1b[2J\xe9" in result.err
+    # Not among the renamed ones: it is not in the zip at all.
+    assert result.err.count(r"lab-one/y\x1b[2J\xe9") == 1
+
+
 def test_archive_goes_to_the_chosen_folder(cli, finished, downloads, isolated_home):
     """--dest rules, then config.toml and, if there is nothing, Downloads.
 

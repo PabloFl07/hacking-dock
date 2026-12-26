@@ -31,8 +31,9 @@ def test_records_are_appended_in_order(workspace):
     journal.record(workspace, "start", "error", {})
     assert read_lines(workspace) == [
         '{"ts":"2026-12-22T13:40:00+01:00","action":"create","result":"ok",'
-        '"detail":{"image":"hdock:light-2026.12.22"}}',
-        '{"ts":"2026-12-22T13:40:00+01:00","action":"start","result":"error","detail":{}}',
+        '"operator":"tester","detail":{"image":"hdock:light-2026.12.22"}}',
+        '{"ts":"2026-12-22T13:40:00+01:00","action":"start","result":"error",'
+        '"operator":"tester","detail":{}}',
     ]
 
 

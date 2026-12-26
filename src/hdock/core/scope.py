@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from hdock.core import documents, paths
@@ -66,16 +67,46 @@ class Scope:
     restrictions: tuple[str, ...]
 
 
-def load(workspace: Path, audit: bool) -> tuple[Scope | None, Report]:
-    """Reads and checks the scope. It is None if there is any problem.
+@dataclass(frozen=True)
+class Checked:
+    """`content` is None if it could not be read, and `scope` if there is any mistake in it.
+
+    What an audit still needs is a problem too, but not a mistake: then there is a scope.
+    """
+
+    content: bytes | None
+    scope: Scope | None
+    report: Report
+
+
+def load(directory: Path, audit: bool) -> Checked:
+    """Reads and checks the scope.
 
     An audit needs targets and a whole window. In a lab, everything can be empty.
     """
+    try:
+        content = documents.read_bytes(directory / FILE_NAME)
+    except HdockError as error:
+        report = Report(FILE_NAME)
+        report.problem("", str(error))
+        return Checked(None, None, report)
+    return check(content, audit)
+
+
+def check(content: bytes, audit: bool) -> Checked:
+    """The same, with contents that are already read."""
     report = Report(FILE_NAME)
-    table = documents.load(workspace / FILE_NAME, _SCHEMA_VERSION, report)
-    if table is None:
-        return None, report
-    return _scope(table, audit, report), report
+    try:
+        fields = documents.parse(content)
+    except HdockError as error:
+        report.problem("", str(error))
+        return Checked(content, None, report)
+    found = _scope(fields, False, report)
+    if audit:
+        # Everything again: what is missing goes along with the mistakes, in the order of the file.
+        report = Report(FILE_NAME)
+        _scope(fields, True, report)
+    return Checked(content, found, report)
 
 
 def read_prepared(file: Path) -> bytes:
@@ -85,16 +116,12 @@ def read_prepared(file: Path) -> bytes:
     """
     try:
         content = documents.read_bytes(paths.user_file(file))
-        fields = documents.parse(content)
     except HdockError as error:
         raise HdockError("Cannot use {}: {}".format(file, error)) from error
-    report = Report(FILE_NAME)
-    table = documents.versioned(fields, _SCHEMA_VERSION, report)
-    if table is not None:
-        _scope(table, False, report)
-    if report.problems:
+    problems = check(content, audit=False).report.problems
+    if problems:
         lines = ["Cannot use {} until this is fixed:".format(file)]
-        lines.extend("  " + str(problem) for problem in report.problems)
+        lines.extend("  " + str(problem) for problem in problems)
         raise HdockError("\n".join(lines))
     return content
 
@@ -111,7 +138,11 @@ def is_mac(value: str) -> bool:
     return _MAC.fullmatch(value) is not None
 
 
-def _scope(table: Table, audit: bool, report: Report) -> Scope | None:
+def _scope(fields: dict[Any, Any], audit: bool, report: Report) -> Scope | None:
+    """None if there is any problem."""
+    table = documents.versioned(fields, _SCHEMA_VERSION, report)
+    if table is None:
+        return None
     _reject_unknown(table, _KEYS, report)
     targets = _targets(table, "targets", report)
     excluded = _targets(table, "excluded", report)

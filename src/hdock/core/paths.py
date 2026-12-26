@@ -1,5 +1,6 @@
 """The tool's paths and the user's configuration."""
 
+import getpass
 import os
 import re
 import tomllib
@@ -10,7 +11,7 @@ from hdock.constants import APP_NAME
 from hdock.core.errors import HdockError, UsageError
 
 _ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]")
-_CONFIG_KEYS = ("workspaces_dir", "shared_dir", "archive_dir")
+_CONFIG_KEYS = ("workspaces_dir", "shared_dir", "archive_dir", "operator")
 # user-dirs.dirs only allows absolute paths or paths relative to $HOME.
 _DOWNLOADS = re.compile(r'^XDG_DOWNLOAD_DIR="(\$HOME/|/)(.*)"$', re.MULTILINE)
 
@@ -20,6 +21,7 @@ class Settings:
     workspaces_dir: Path
     shared_dir: Path
     archive_dir: Path | None = None
+    operator: str | None = None
 
 
 def is_valid_engagement_id(engagement_id: str) -> bool:
@@ -46,8 +48,34 @@ def load_settings() -> Settings:
     values = {"workspaces_dir": data_dir / "workspaces", "shared_dir": data_dir / "shared"}
     file = config_file()
     for key, value in _read_config(file).items():
-        values[key] = _parse_dir(file, key, value)
+        if key == "operator":
+            values[key] = _parse_operator(file, value)
+        else:
+            values[key] = _parse_dir(file, key, value)
     return Settings(**values)
+
+
+def operator() -> str:
+    """Who works, for the logs: the one in `config.toml`, or the system's user name."""
+    configured = load_settings().operator
+    if configured is not None:
+        return configured
+    try:
+        return getpass.getuser()
+    # The user has no name in the system.
+    except (OSError, KeyError):
+        return str(os.getuid())
+
+
+def runtime_dir() -> Path:
+    """The user's private directory in memory. Raises `HdockError` if there is none."""
+    value = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    if not value.is_absolute() or not value.is_dir():
+        raise HdockError(
+            "Editing the scope needs a private directory in memory, and $XDG_RUNTIME_DIR does not "
+            "say where it is. Log in normally, without su or sudo, or edit the file by hand."
+        )
+    return value
 
 
 def archive_dir() -> Path | None:
@@ -159,6 +187,12 @@ def _read_config(file: Path) -> dict[str, object]:
                 )
             )
     return config
+
+
+def _parse_operator(file: Path, value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HdockError("In {}, operator must be a name in quotes.".format(file))
+    return value.strip()
 
 
 def _parse_dir(file: Path, key: str, value: object) -> Path:

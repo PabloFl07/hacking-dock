@@ -7,11 +7,16 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from hdock.core.errors import JournalError
+from hdock.core import confined, paths
+from hdock.core.errors import HdockError, JournalError
 
-ACTIONS = frozenset({"create", "start", "stop", "shell_open", "shell_close", "rm"})
+ACTIONS = frozenset({"create", "start", "stop", "shell_open", "shell_close", "rm", "scope"})
 RESULTS = frozenset({"ok", "error"})
 WORKSPACE_ACTIONS = frozenset({"archive", "delete"})
+
+_MANAGEMENT_LOG = "logs/management.log"
+# Hundreds of thousands of actions: it only avoids filling the memory.
+_MAX_SIZE = 100_000_000
 
 
 def record(workspace: Path, action: str, result: str, detail: dict[str, Any]) -> None:
@@ -21,7 +26,32 @@ def record(workspace: Path, action: str, result: str, detail: dict[str, Any]) ->
     if result not in RESULTS:
         raise ValueError("Unknown result: {}".format(result))
 
-    _append(workspace / "logs" / "management.log", action, result, {"detail": detail})
+    line = _line(action, result, {"operator": paths.operator(), "detail": detail})
+    try:
+        confined.append(workspace, _MANAGEMENT_LOG, line)
+    except HdockError as error:
+        raise JournalError(
+            "Cannot write to the log {}. {}".format(workspace / _MANAGEMENT_LOG, error)
+        ) from error
+
+
+def entries(workspace: Path) -> list[dict[str, Any]]:
+    """The lines of `logs/management.log`, without those that cannot be understood."""
+    try:
+        content = confined.read(workspace, _MANAGEMENT_LOG, _MAX_SIZE)
+    except HdockError as error:
+        raise JournalError(
+            "Cannot read the log {}. {}".format(workspace / _MANAGEMENT_LOG, error)
+        ) from error
+    found = []
+    for line in (content or b"").splitlines():
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(entry, dict):
+            found.append(entry)
+    return found
 
 
 def record_workspace(
@@ -32,23 +62,20 @@ def record_workspace(
         raise ValueError("Unknown action: {}".format(action))
     if result not in RESULTS:
         raise ValueError("Unknown result: {}".format(result))
-    _append(file, action, result, {"id": engagement_id, "detail": detail}, private=True)
-
-
-def _append(
-    file: Path, action: str, result: str, fields: dict[str, Any], private: bool = False
-) -> None:
-    entry = {"ts": _now().isoformat(timespec="seconds"), "action": action, "result": result}
-    entry.update(fields)
-    line = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
-    mode = 0o666
-    if private:
-        mode = 0o600
+    line = _line(action, result, {"id": engagement_id, "detail": detail})
     try:
-        with open(file, "a", encoding="utf-8", opener=partial(os.open, mode=mode)) as log:
+        with open(file, "ab", opener=partial(os.open, mode=0o600)) as log:
             log.write(line)
     except OSError as error:
         raise JournalError("Cannot write to the log {}: {}".format(file, error.strerror)) from error
+
+
+def _line(action: str, result: str, fields: dict[str, Any]) -> bytes:
+    entry = {"ts": _now().isoformat(timespec="seconds"), "action": action, "result": result}
+    entry.update(fields)
+    text = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+    # An argument that is not UTF-8 has pieces that cannot be encoded. This is how JSON does it.
+    return text.encode("utf-8", errors="backslashreplace")
 
 
 def _now() -> datetime:

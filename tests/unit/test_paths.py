@@ -103,6 +103,8 @@ def test_config_accepts_absolute_and_home_paths(home):
         ("shared_dir = 3", "shared_dir"),
         ('shared_dirr = "/srv"', "shared_dirr"),
         ("shared_dir = ", "TOML"),
+        ("operator = 3", "operator"),
+        ('operator = " "', "operator"),
     ],
 )
 def test_wrong_config_is_rejected(content, mentioned):
@@ -117,6 +119,37 @@ def test_wrong_config_is_rejected(content, mentioned):
         paths.load_settings()
     assert str(file) in str(caught.value)
     assert mentioned in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"), [('operator = " A. Person "', "A. Person"), ("", "system-user")]
+)
+def test_operator_is_the_configured_one_or_the_system_user(monkeypatch, config, expected):
+    """The logs carry the name in config.toml and, without it, the user's.
+
+    Case: without configuration, nobody signs the changes of the scope.
+    Affects: core.paths.operator
+    How: config.toml with a name between spaces, and empty.
+    """
+    monkeypatch.setenv("LOGNAME", "system-user")
+    write_config(config)
+    assert paths.operator() == expected
+
+
+@pytest.mark.parametrize("value", [None, "", "relative", "/missing", "{home}/file"])
+def test_missing_runtime_dir_is_explained(home, monkeypatch, value):
+    """Without the private directory in memory, the error names the variable.
+
+    Case: the scope of a client ends up in the current directory or on the disk.
+    Affects: core.paths.runtime_dir
+    How: the variable unset, empty, relative, and pointing to nothing and to a file.
+    """
+    (home / "file").touch()
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    if value is not None:
+        monkeypatch.setenv("XDG_RUNTIME_DIR", value.format(home=home))
+    with pytest.raises(HdockError, match="XDG_RUNTIME_DIR"):
+        paths.runtime_dir()
 
 
 def test_base_dirs_are_private_and_existing_ones_are_kept(home):

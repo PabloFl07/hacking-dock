@@ -232,11 +232,16 @@ def parse(content: bytes) -> dict[Any, Any]:
 def write(file: Path, content: dict[Any, Any]) -> None:
     """Replaces the file in one go: if it fails, the previous one is left as it was."""
     text = yaml.safe_dump(content, allow_unicode=True, sort_keys=False)
+    write_bytes(file, text.encode("utf-8"))
+
+
+def write_bytes(file: Path, content: bytes) -> None:
+    """The same, with contents that are already written."""
     temporary = file.with_name(".{}.{}".format(file.name, secrets.token_hex(4)))
     try:
         # "x" does not follow links.
-        with temporary.open("x", encoding="utf-8") as target:
-            target.write(text)
+        with temporary.open("xb") as target:
+            target.write(content)
         temporary.replace(file)
     except OSError as error:
         raise HdockError("Cannot write {}: {}".format(file, error.strerror)) from error
@@ -249,6 +254,17 @@ def shown(value: str) -> str:
     if len(value) > _MAX_SHOWN:
         value = value[:_MAX_SHOWN] + "…"
     return repr(value)
+
+
+def printable(line: str) -> str:
+    """A whole line of the file, with its control characters visible instead of working."""
+    pieces = []
+    for character in line:
+        if character.isprintable():
+            pieces.append(character)
+        else:
+            pieces.append(repr(character)[1:-1])
+    return "".join(pieces)
 
 
 def _read_regular(file: Path) -> bytes:

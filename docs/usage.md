@@ -112,6 +112,26 @@ It asks for the client, the dates, who signs the authorization and an emergency 
 - Before the start date, or after the expected end, `start` and `shell` warn you and log it, but go on.
 - Without a terminal it asks nothing, and leaves empty whatever is missing.
 
+### Change the scope
+
+```bash
+hdock scope acme-web                                          # see it, and whether it is valid
+hdock scope acme-web --edit --reason "The client adds a server"
+```
+
+`--edit` opens a copy in your editor: the one in `$VISUAL` or, without it, in `$EDITOR`. If your editor opens in its own window, it needs the option to wait, as in `code --wait`. When you close it, it shows you the differences and asks before saving. If there is a mistake, you can go back to the editor; if an audit is only missing something, it is saved, but it does not start until it is complete.
+
+You can also edit `scope.yaml` directly. Then `start` and `shell` show you what has changed and ask why. The terminal interface and scripts cannot ask, so they refuse until you record it:
+
+```bash
+hdock scope acme-web --reason "The client adds a server"
+```
+
+- **The reason is needed from the first start.** Before that nothing could be tested, so you can fill in the scope without explaining it.
+- **Every version is kept** in `logs/scope/`, and `logs/management.log` says when each one was recorded, by whom and why. That is how you know what applied in each session.
+- **The copy is in memory**, in `$XDG_RUNTIME_DIR`, and is deleted when you finish. Your editor may keep its own copies somewhere else, such as undo history or swap files.
+- Like the other logs, these can be changed from inside the container.
+
 ### Open a shell
 
 ```bash
@@ -214,7 +234,8 @@ Each engagement contains:
 | `notes/` | Your notes. In `findings/` there is a template to copy |
 | `evidence/` | Screenshots, tool output and files |
 | `logs/history/commands.jsonl` | The shell commands |
-| `logs/management.log` | What you do with `hdock`: create, start, stop… |
+| `logs/management.log` | What you do with `hdock`, and who does it: create, start, stop, change the scope… |
+| `logs/scope/` | Each version of `scope.yaml`, named after its SHA-256 |
 
 `hdock` only touches the directories it has created. If you put one of your own there, or copy or rename an engagement, it warns you that it is not a workspace of its own and ignores it.
 
@@ -246,6 +267,14 @@ jq -r 'select(.event == "start") | .ts + "  " + .cmd' logs/history/commands.json
 If you see `LOG NOT AVAILABLE`, the log could not be written. Check that `logs/history/` exists and that there is disk space left.
 
 ## 8. Configuration and customization
+
+### Put your name in the logs
+
+`hdock` signs its log with your user name. To use another one, add it to `~/.config/hdock/config.toml`:
+
+```toml
+operator = "A. Person"
+```
 
 ### Use other directories
 
@@ -345,6 +374,9 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock start ID` | Starts the container |
 | `hdock shell ID` | Opens a shell. Starts the container if needed |
 | `hdock stop ID` | Stops the container and closes its shells |
+| `hdock scope ID` | Shows the scope and checks it |
+| `hdock scope ID --edit [--reason T]` | Edits the scope, checks it and records the change |
+| `hdock scope ID --reason T` | Records a change made by hand |
 | `hdock ls [-s]` | Lists the engagements |
 | `hdock archive ID [--dest DIR]` | Saves the data to a zip and offers to delete the engagement |
 | `hdock rm ID [--yes]` | Deletes the container and keeps the data. `--yes` does not ask |

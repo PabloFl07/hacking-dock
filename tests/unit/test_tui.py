@@ -22,6 +22,7 @@ from hdock.core import engagements, images, tools, workspaces
 from hdock.core.engagements import ActionResult, Engagement, EngagementStatus, ForeignDir, State
 from hdock.core.errors import HdockError, HostError, JournalError, PodmanError
 from hdock.core.images import Image
+from hdock.core.scope_versions import Change
 from hdock.core.workspaces import Archive, Workspace
 from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
@@ -592,6 +593,34 @@ def test_error_longer_than_the_terminal_can_be_read_whole(core):
         assert "Close" in terminal.text
         await terminal.press(*["up"] * 20)
         assert "problem 1." in terminal.text
+
+    use(scenario, NARROW)
+
+
+@pytest.mark.parametrize("key", ["s", "enter"])
+def test_unrecorded_scope_says_what_to_run(core, key):
+    """If the scope was changed by hand, the TUI shows whole the command that records it.
+
+    Case: the command is cut off at 80x24, and there is no way to go on from the TUI.
+    Affects: core.engagements.UnrecordedScopeError, tui.dialogs.ErrorScreen
+    How: the longest identifier, on starting and on opening a shell.
+    """
+    change = Change(None, "0" * 64, None, b"", needs_reason=True)
+    error = engagements.UnrecordedScopeError("a" * 40, change)
+
+    def fail():
+        raise error
+
+    core.action_error = error
+    core.shell = fail
+
+    async def scenario(terminal):
+        terminal.main.query_one("#engagements").select("lab-web")
+        await terminal.press(key)
+        assert isinstance(terminal.app.screen, ErrorScreen)
+        text = " ".join(terminal.text.replace("│", " ").split())
+        assert 'hdock scope {} --reason "…"'.format("a" * 40) in text
+        assert "Close" in text
 
     use(scenario, NARROW)
 

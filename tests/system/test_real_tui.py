@@ -56,7 +56,14 @@ def test_shell_from_the_tui(tui):
     tui.expect_new("lab-one: stopped", lambda: tui.send("x"))
     tui.send("qq")
     assert tui.wait() == 0
-    assert read_actions(tui.workspace) == ["create", "start", "shell_open", "shell_close", "stop"]
+    assert read_actions(tui.workspace) == [
+        "create",
+        "scope",
+        "start",
+        "shell_open",
+        "shell_close",
+        "stop",
+    ]
 
 
 def test_quitting_does_not_leave_an_action_halfway(tui):
@@ -70,7 +77,7 @@ def test_quitting_does_not_leave_an_action_halfway(tui):
     tui.send("sqq")
     assert tui.wait() == 0
     assert "Finishing: starting lab-one" in tui.text
-    assert read_actions(tui.workspace) == ["create", "start"]
+    assert read_actions(tui.workspace) == ["create", "scope", "start"]
 
 
 def builds_under_way():

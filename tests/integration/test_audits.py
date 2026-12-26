@@ -265,7 +265,12 @@ def test_mistake_in_the_scope_stops_a_lab(cli, podman, lab, journal_of):
     assert result.code == 1
     assert "exluded is unknown" in result.err
     assert cli("stop", "lab-one").code == 0
-    assert [entry["action"] for entry in journal_of(lab)] == ["create", "start", "stop"]
+    assert [entry["action"] for entry in journal_of(lab)] == [
+        "create",
+        "scope",
+        "start",
+        "stop",
+    ]
 
 
 @pytest.mark.parametrize(

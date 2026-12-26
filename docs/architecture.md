@@ -68,10 +68,13 @@ src/hdock/
 │   ├── engagements.py # engagements: create, start, stop, open shell, marker
 │   ├── metadata.py    # engagement.yaml: reads, checks and writes it
 │   ├── scope.py       # scope.yaml: reads and checks it
+│   ├── scope_versions.py # recorded versions of the scope, and what has changed
+│   ├── scope_draft.py # private copy of the scope while it is edited
 │   ├── documents.py   # YAML of the workspace, read without trusting it
+│   ├── confined.py    # files below a workspace, without following links
 │   ├── workspaces.py  # directories: measure, archive and delete
 │   ├── images.py      # build and find images
-│   ├── host.py        # setup's checks and fixes
+│   ├── host.py        # setup's checks and fixes, and the user's editor
 │   ├── tools.py       # reads and validates the tool lists
 │   ├── podman.py      # translates operations into Podman commands
 │   ├── process.py     # runs external programs
@@ -83,11 +86,14 @@ src/hdock/
 
 ```mermaid
 flowchart TD
-    cli --> engagements & workspaces & images & host
+    cli --> engagements & workspaces & images & host & scope_draft
     tui --> engagements & workspaces & images & tools
     workspaces --> engagements & journal
-    engagements --> images & podman & journal & metadata & scope
+    scope_draft --> engagements & scope_versions & host
+    engagements --> images & podman & journal & metadata & scope & scope_versions
     metadata & scope --> documents
+    scope_versions --> journal & documents & confined
+    journal --> confined
     images --> tools & podman
     host --> podman & process
     podman --> process
@@ -190,6 +196,18 @@ The command log uses zsh's `preexec` and `precmd` hooks:
 - Each line is a single write, so two shells at once do not get mixed up.
 - `hdock` generates the session identifier and records it in `management.log`. That is how the two logs are linked.
 
+Nothing in `logs/` is reached through a link: from the container, `logs/` could be changed for one to a directory of the user's. `confined.py` opens each directory from the previous one, and an action that finds a link fails.
+
+**The scope** has a line in `management.log` for each version, with its SHA-256, the previous one, the operator and the reason. Its copy is in `logs/scope/<sha256>.yaml`. `start` and `shell` compare `scope.yaml` with the last one recorded:
+
+| Situation | What they do |
+|---|---|
+| It is the same | Go on |
+| It is different, and the container has never been started | Record it without a reason, and go on |
+| It is different, and it has been started, or the log has no version | Stop. The CLI shows the differences, asks for the reason and tries again; without a terminal, and in the TUI, the error says which command records it |
+
+`--edit` writes the copy, then `scope.yaml`, and the line last. If something fails halfway, the file is not the last version recorded, and the next start notices.
+
 A logging failure is never silent:
 
 - The shell does not open if it cannot be recorded.
@@ -244,7 +262,7 @@ Archiving and deleting never follow symbolic links, and before starting they che
 - **Hostile code inside the container.** It shares the kernel with your machine. For that, use a virtual machine.
 - **Access to your disk.** Neither the workspaces nor the zips are encrypted.
 - **Tampering with the logs.** Inside you are root and they can be edited.
-- **Going out of scope.** `hdock` does not know which targets you are authorized to test.
+- **Going out of scope.** `hdock` checks that the scope is well written and records its changes, but not what you test.
 
 ## 12. Tests
 
@@ -275,8 +293,8 @@ source = "apt"
 
 Planned, with no date:
 
-- **Traceability:** mandatory authorization and scope, session recording, version inventory and closing with a manifest of hashes.
+- **Traceability:** session recording, network log, version inventory and closing with a manifest of hashes. The mandatory authorization and the recorded scope are already there. The rest is on hold while the existing code is reviewed.
 - **Modes and security:** `web`, `wifi`, `ad` and `osint`, the machine's network when needed, and encrypted workspaces and archives.
 - **Convenience:** graphical applications and published images.
 
-Until authorization, scope and encryption exist, `hdock` is for labs only.
+Until all of this exists, and encryption above all, `hdock` is for labs only.

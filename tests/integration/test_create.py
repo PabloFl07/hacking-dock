@@ -24,7 +24,7 @@ def test_created_engagement_is_private_and_usable(cli, podman, lab, journal_of):
     directories = [lab, *(path for path in lab.rglob("*") if path.is_dir())]
     assert {stat.S_IMODE(path.stat().st_mode) for path in directories} == {0o700}
     assert (lab / "notes/findings/_template.md").is_file()
-    assert [entry["action"] for entry in journal_of(lab)] == ["create", "start"]
+    assert [entry["action"] for entry in journal_of(lab)] == ["create", "scope", "start"]
 
 
 def test_container_is_isolated(podman, image, lab, workspaces):

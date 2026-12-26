@@ -28,6 +28,31 @@ _LAST_ID = 2**32 - 2
 _NERD_FONT = re.compile(r"Nerd Font|\bNF[MP]?\b")
 
 
+def open_editor(file: Path) -> None:
+    """Opens the user's editor and waits. Raises `HdockError` if it does not end well."""
+    variable = "VISUAL"
+    command = os.environ.get(variable, "").strip()
+    if not command:
+        variable = "EDITOR"
+        command = os.environ.get(variable, "").strip()
+    if not command:
+        raise HdockError(
+            "There is no editor to open. Choose one, for example with: export EDITOR=nano"
+        )
+    try:
+        args = shlex.split(command)
+    except ValueError as error:
+        raise HdockError("${} is not well written: {}".format(variable, command)) from error
+    try:
+        exit_code = process.interactive([*args, str(file)])
+    except HostError as error:
+        raise HdockError("Cannot run {}, the editor in ${}".format(args[0], variable)) from error
+    if exit_code != 0:
+        raise HdockError(
+            "The editor ended with an error, code {}. Nothing was saved.".format(exit_code)
+        )
+
+
 class Status(StrEnum):
     OK = "ok"
     # Something essential is missing.

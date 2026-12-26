@@ -4,21 +4,39 @@ import os
 import sys
 import traceback
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 
 from hdock.constants import APP_NAME, MAX_IMAGE_AGE_DAYS
-from hdock.core import engagements, host, images, metadata, paths, scope, workspaces
-from hdock.core.engagements import ActionResult, EngagementStatus, State
+from hdock.core import (
+    engagements,
+    host,
+    images,
+    metadata,
+    paths,
+    scope,
+    scope_draft,
+    workspaces,
+)
+from hdock.core.documents import Problem
+from hdock.core.engagements import (
+    ActionResult,
+    EngagementStatus,
+    State,
+    UnrecordedScopeError,
+)
 from hdock.core.errors import HdockError, HostError, PodmanError, UsageError
 from hdock.core.host import CheckResult, Fix, Status
 from hdock.core.metadata import AuditDetails, Authorization, Kind
+from hdock.core.scope import Checked
+from hdock.core.scope_draft import Draft
+from hdock.core.scope_versions import Change
 from hdock.core.workspaces import Workspace
-from hdock.text import DATE_FORMAT, ago, file_size, image_size
+from hdock.text import DATE_FORMAT, ago, file_size, image_size, scope_lines
 
 app = typer.Typer(
     help="Containerized environments for security engagements.",
@@ -301,7 +319,7 @@ def start(engagement_id: EngagementId) -> None:
 
     Does not open a shell. If it was already running, does nothing.
     """
-    result = engagements.start(engagement_id)
+    result = _explaining_scope(engagement_id, lambda: engagements.start(engagement_id))
     _show_result(engagement_id, result, "running", "was already running")
 
 
@@ -315,11 +333,14 @@ def shell(engagement_id: EngagementId) -> None:
     """
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise UsageError("The shell needs an interactive terminal, without redirections.")
-    running = engagements.open_shell(
+    running = _explaining_scope(
         engagement_id,
-        os.environ.get("TERM", ""),
-        os.environ.get("COLORTERM", ""),
-        lambda result: _show_ready(engagement_id, result),
+        lambda: engagements.open_shell(
+            engagement_id,
+            os.environ.get("TERM", ""),
+            os.environ.get("COLORTERM", ""),
+            lambda result: _show_ready(engagement_id, result),
+        ),
     )
     if running:
         typer.echo(
@@ -338,6 +359,42 @@ def stop(engagement_id: EngagementId) -> None:
     """
     result = engagements.stop(engagement_id)
     _show_result(engagement_id, result, "stopped", "was already stopped")
+
+
+@app.command(
+    "scope",
+    rich_help_panel=_DAILY,
+    epilog=_examples(
+        "scope acme-web",
+        'scope acme-web --edit --reason "The client adds a server"',
+        'scope acme-web --reason "The client adds a server"',
+    ),
+)
+def scope_command(
+    engagement_id: EngagementId,
+    edit: Annotated[
+        bool, typer.Option("--edit", help="Open it in your editor, and save it if it is valid.")
+    ] = False,
+    reason: Annotated[
+        str | None,
+        typer.Option(
+            "--reason",
+            metavar="TEXT",
+            help="Why it changes. Without --edit, records what you have changed by hand.",
+        ),
+    ] = None,
+) -> None:
+    """Show what may be tested, change it, or record that you have changed it.
+
+    Every version is kept, with its date and its reason. The reason is only needed once the
+    engagement has been started for the first time.
+    """
+    if edit:
+        _edit_scope(engagement_id, reason)
+    elif reason is not None:
+        _record_scope(engagement_id, reason)
+    else:
+        _show_scope(engagement_id)
 
 
 @app.command(rich_help_panel=_DAILY, epilog=_examples("ls", "ls -s"))
@@ -483,6 +540,139 @@ def prune() -> None:
     typer.echo(
         "Deleted: {}. Kept: {}. With a container, not reviewed: {}.".format(deleted, kept, skipped)
     )
+
+
+def _explaining_scope[Result](engagement_id: str, operation: Callable[[], Result]) -> Result:
+    """If the scope was changed by hand, asks why, records it and goes on."""
+    try:
+        return operation()
+    except UnrecordedScopeError as error:
+        if not sys.stdin.isatty():
+            raise
+        change = error.change
+    _warn("the scope was changed by hand, and the change is not recorded.")
+    _show_change(change)
+    reason = _ask_reason()
+    engagements.record_scope(engagement_id, reason, expected=change.sha256)
+    return operation()
+
+
+def _show_scope(engagement_id: str) -> None:
+    status = engagements.scope_status(engagement_id)
+    checked = status.checked
+    if checked.scope is not None:
+        for line in scope_lines(checked.scope):
+            typer.echo(line)
+    for warning in checked.report.warnings:
+        _warn("{}.".format(warning))
+    if status.change is not None:
+        if status.change.needs_reason:
+            _warn("this version is not recorded. Say why it changed, with --reason.")
+            _show_change(status.change)
+        else:
+            # Without the differences: they would be the whole template.
+            _warn("this version is not recorded yet. It will be when the engagement starts.")
+    if checked.report.problems:
+        raise HdockError(
+            "The scope is not valid. Fix this in {}:\n{}".format(
+                status.file, _listed(checked.report.problems)
+            )
+        )
+
+
+def _record_scope(engagement_id: str, reason: str) -> None:
+    status = engagements.record_scope(engagement_id, reason)
+    if status.change is None:
+        typer.echo(
+            "{}: there is nothing to record, the scope has not changed".format(engagement_id)
+        )
+        return
+    _show_change(status.change)
+    typer.echo("{}: scope recorded".format(engagement_id))
+    _warn_missing(status.checked.report.problems)
+
+
+def _edit_scope(engagement_id: str, reason: str | None) -> None:
+    if not sys.stdin.isatty():
+        raise UsageError(
+            "Editing needs an interactive terminal. You can edit the file yourself and record it "
+            'with: {} scope {} --reason "…"'.format(APP_NAME, engagement_id)
+        )
+    with scope_draft.open_draft(engagement_id) as draft:
+        checked = _edit_until_valid(draft)
+        change = draft.change(checked.content)
+        if change is not None:
+            _show_change(change)
+        elif draft.is_modified(checked.content):
+            typer.echo("This goes back to the version recorded last.", err=True)
+        else:
+            typer.echo("{}: the scope has not changed".format(engagement_id))
+            return
+        _warn_missing(checked.report.problems)
+        if not _confirm("Save it?"):
+            _cancel("nothing was saved")
+        reason = (reason or "").strip()
+        if change is not None and change.needs_reason and not reason:
+            reason = _ask_reason()
+        draft.save(checked.content, change, reason or None)
+    typer.echo("{}: scope saved".format(engagement_id))
+
+
+def _edit_until_valid(draft: Draft) -> Checked:
+    """What is missing in an audit can wait: only the mistakes send back to the editor."""
+    while True:
+        draft.edit()
+        checked = draft.check()
+        if checked.scope is not None:
+            return checked
+        _warn("this is wrong, so it cannot be saved:\n" + _listed(checked.report.problems))
+        if not _go_back_to_editor():
+            _cancel("nothing was saved")
+
+
+def _go_back_to_editor() -> bool:
+    """Enter means yes: the opposite loses what was typed."""
+    question = "Go back to the editor? If you answer no, what you typed is lost. [Y/n] "
+    typer.echo(question, err=True, nl=False)
+    try:
+        answer = input()
+    except EOFError:
+        return False
+    return answer.strip().lower() not in ("n", "no")
+
+
+def _ask_reason() -> str:
+    reason = _ask("Why did it change? Leave it empty to cancel:").strip()
+    if not reason:
+        _cancel("nothing was changed or started")
+    return reason
+
+
+def _cancel(consequence: str) -> NoReturn:
+    typer.echo("Cancelled: {}.".format(consequence), err=True)
+    raise typer.Exit(1)
+
+
+def _show_change(change: Change) -> None:
+    if change.before is None:
+        text = "There is no copy of the previous version to compare it with. This is all of it:"
+        typer.echo(text, err=True)
+    for line in change.lines:
+        color = None
+        if change.before is not None and line.startswith("+"):
+            color = typer.colors.GREEN
+        elif change.before is not None and line.startswith("-"):
+            color = typer.colors.RED
+        typer.secho("  " + line, fg=color, err=True)
+
+
+def _warn_missing(problems: Sequence[Problem]) -> None:
+    if problems:
+        _warn("the audit will not start until this is complete:\n" + _listed(problems))
+
+
+def _listed(problems: Sequence[Problem]) -> str:
+    return "\n".join("  " + str(problem) for problem in problems)
 
 
 def _ask_audit_details(document: Authorization) -> AuditDetails:

@@ -21,9 +21,8 @@ def check(tmp_path):
     def run(audit=False, **content):
         content = {"schema_version": 1, **content}
         (tmp_path / "scope.yaml").write_text(yaml.safe_dump(content), encoding="utf-8")
-        found, report = scope.load(tmp_path, audit)
-        assert (found is None) == bool(report.problems)
-        return found, report.problems, report.warnings
+        checked = scope.load(tmp_path, audit)
+        return checked.scope, checked.report.problems, checked.report.warnings
 
     return run
 
@@ -188,7 +187,8 @@ def test_empty_scope_is_only_enough_for_a_lab(check, window):
     """
     _, problems, warnings = check(targets=[], window=window)
     assert (problems, fields(warnings)) == ([], ["targets"])
-    _, problems, _ = check(audit=True, targets=[], window=window)
+    found, problems, _ = check(audit=True, targets=[], window=window)
+    assert found is not None
     assert sorted(fields(problems)) == [
         "targets",
         "window.days",
@@ -223,6 +223,6 @@ def test_missing_scope_is_a_problem(tmp_path):
     Affects: core.scope.load
     How: an empty directory.
     """
-    found, report = scope.load(tmp_path, audit=False)
-    assert found is None
-    assert [str(problem) for problem in report.problems] == ["it is missing"]
+    checked = scope.load(tmp_path, audit=False)
+    assert (checked.content, checked.scope) == (None, None)
+    assert [str(problem) for problem in checked.report.problems] == ["it is missing"]

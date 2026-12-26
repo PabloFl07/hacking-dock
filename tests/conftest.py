@@ -48,8 +48,11 @@ def isolated_home(request, tmp_path_factory, monkeypatch):
         return None
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
-    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "TERM", "COLORTERM"):
+    for name in ("CONFIG_HOME", "DATA_HOME", "RUNTIME_DIR"):
+        monkeypatch.delenv("XDG_" + name, raising=False)
+    for name in ("TERM", "COLORTERM", "VISUAL", "EDITOR"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LOGNAME", "tester")
     temporary = home / "tmp"
     temporary.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))

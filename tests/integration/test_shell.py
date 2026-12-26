@@ -33,11 +33,12 @@ def test_session_is_recorded_with_the_id_seen_inside(shell, podman, lab, journal
     assert session.startswith("20261222T134005-")
     assert [entry["action"] for entry in entries] == [
         "create",
+        "scope",
         "start",
         "shell_open",
         "shell_close",
     ]
-    assert [entry["detail"] for entry in entries[2:]] == [{"session": session}] * 2
+    assert [entry["detail"] for entry in entries[3:]] == [{"session": session}] * 2
     assert podman.container("lab-one")["State"] == "running"
 
 

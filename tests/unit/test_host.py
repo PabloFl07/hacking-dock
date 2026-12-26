@@ -4,6 +4,7 @@ import pwd
 import pytest
 
 from hdock.core import host
+from hdock.core.errors import HdockError, HostError
 from hdock.core.host import Status
 
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -109,3 +110,60 @@ def test_programs_are_not_installed_without_pacman(monkeypatch):
     assert result.status == Status.MISSING
     assert "passt" in result.message
     assert result.fix is None
+
+
+@pytest.mark.parametrize(
+    ("visual", "editor", "expected"),
+    [
+        ("", "code --wait", ["code", "--wait"]),
+        ("vim", "nano", ["vim"]),
+        (" ", "'/opt/my editor/ed' -x", ["/opt/my editor/ed", "-x"]),
+    ],
+)
+def test_editor_is_the_one_of_the_user(monkeypatch, tmp_path, visual, editor, expected):
+    """$VISUAL goes before $EDITOR, and both can have arguments and quotes.
+
+    Case: `code --wait` is looked for as a program with that whole name.
+    Affects: core.host.open_editor
+    How: both variables, with the program replaced; the file goes last, with its space.
+    """
+    calls = []
+
+    def interactive(args):
+        calls.append(args)
+        return 0
+
+    monkeypatch.setenv("VISUAL", visual)
+    monkeypatch.setenv("EDITOR", editor)
+    monkeypatch.setattr(host.process, "interactive", interactive)
+    host.open_editor(tmp_path / "a scope.yaml")
+    assert calls == [[*expected, str(tmp_path / "a scope.yaml")]]
+
+
+@pytest.mark.parametrize(
+    ("editor", "reason"),
+    [
+        ("", "export EDITOR"),
+        ("vim 'x", "not well written"),
+        ("missing-editor", "Cannot run missing-editor"),
+        ("failing", "code 3"),
+    ],
+)
+def test_editor_that_does_not_work_is_explained(monkeypatch, tmp_path, editor, reason):
+    """Without an editor, or if it fails, the error says what to fix.
+
+    Case: a typo in $EDITOR sends the user to `hdock setup`, which does not look at it.
+    Affects: core.host.open_editor
+    How: no editor, an unclosed quote, one that does not exist and one that exits with 3.
+    """
+
+    def interactive(args):
+        if args[0] == "missing-editor":
+            raise HostError("Check the host with: hdock setup")
+        return 3
+
+    monkeypatch.setenv("EDITOR", editor)
+    monkeypatch.setattr(host.process, "interactive", interactive)
+    with pytest.raises(HdockError, match=reason) as caught:
+        host.open_editor(tmp_path / "scope.yaml")
+    assert "setup" not in str(caught.value)

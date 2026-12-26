@@ -15,19 +15,20 @@ from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any
 
 from hdock import constants
-from hdock.core import journal, metadata, paths, podman, scope
+from hdock.core import documents, journal, metadata, paths, podman, scope, scope_versions
 from hdock.core.documents import Problem
-from hdock.core.errors import HdockError, JournalError, PodmanError
+from hdock.core.errors import HdockError, JournalError, PodmanError, UsageError
 from hdock.core.images import Image
 from hdock.core.metadata import AuditDetails, Engagement, Kind
-from hdock.core.scope import Scope
+from hdock.core.scope import Checked, Scope
+from hdock.core.scope_versions import Change
 
 _MARKER_NAME = "." + constants.APP_NAME
 _MARKER_VERSION = 1
 _NETWORK = "pasta"
 _DEFAULT_TERMINAL = "xterm-256color"
 # In order: each directory comes after the one that contains it.
-_DIRECTORIES = ("notes", "notes/findings", "evidence", "logs", "logs/history")
+_DIRECTORIES = ("notes", "notes/findings", "evidence", "logs", "logs/history", "logs/scope")
 _STOPPED_STATES = frozenset({"configured", "created", "exited", "stopped"})
 
 
@@ -78,12 +79,13 @@ class Validation:
     """What the files of an engagement say, and everything that is wrong in them.
 
     `engagement` and `scope` are None if they cannot be used. The problems prevent starting it;
-    the warnings do not.
+    the warnings do not. `scope_content` is what was checked, None if it could not be read.
     """
 
     workspace: Path
     engagement: Engagement | None
     scope: Scope | None
+    scope_content: bytes | None
     problems: tuple[Problem, ...]
     warnings: tuple[Problem, ...]
 
@@ -98,6 +100,30 @@ class Validation:
                 lines.append(str(self.workspace / file))
             lines.append("  " + str(problem))
         return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class ScopeStatus:
+    """What `scope.yaml` says. `change` is None if it is the version recorded last."""
+
+    file: Path
+    audit: bool
+    checked: Checked
+    change: Change | None
+
+
+class UnrecordedScopeError(HdockError):
+    """The scope was changed by hand after the first start, and nobody has said why."""
+
+    def __init__(self, engagement_id: str, change: Change) -> None:
+        super().__init__(
+            "The scope of {1} was changed by hand, and the change is not recorded.\n"
+            "See it with:\n  {0} scope {1}\n"
+            'Then say why it changed, with:\n  {0} scope {1} --reason "…"'.format(
+                constants.APP_NAME, engagement_id
+            )
+        )
+        self.change = change
 
 
 @dataclass(frozen=True)
@@ -196,7 +222,7 @@ def create(
         id_file = Path(directory) / "container-id"
         temporary = _make_temporary(settings.workspaces_dir)
         try:
-            _fill_workspace(temporary, engagement, scope_content)
+            digest = _fill_workspace(temporary, engagement, scope_content)
             _write_marker(temporary, engagement_id, marker)
             temporary.rename(workspace)
             _create_container(engagement, marker, workspace, settings.shared_dir, id_file)
@@ -209,6 +235,7 @@ def create(
             _undo(temporary, workspace, id_file)
             raise
     _record_done(workspace, "create", {"image": image.tag})
+    _record_done(workspace, "scope", {"previous": None, "sha256": digest, "reason": None})
     return engagement
 
 
@@ -262,19 +289,66 @@ def validate(engagement_id: str) -> Validation:
 def _validate(found: _Found) -> Validation:
     _check_workspace(found)
     loaded = metadata.load(found.path)
-    loaded_scope, report = scope.load(found.path, audit=loaded.kind == Kind.AUDIT)
+    checked = scope.load(found.path, audit=loaded.kind == Kind.AUDIT)
     return Validation(
         workspace=found.path,
         engagement=loaded.engagement,
-        scope=loaded_scope,
-        problems=(*loaded.report.problems, *report.problems),
-        warnings=(*loaded.report.warnings, *report.warnings),
+        scope=checked.scope,
+        scope_content=checked.content,
+        problems=(*loaded.report.problems, *checked.report.problems),
+        warnings=(*loaded.report.warnings, *checked.report.warnings),
     )
+
+
+def scope_status(engagement_id: str) -> ScopeStatus:
+    """What the scope says, and whether it is recorded. Changes nothing.
+
+    Raises `HdockError` if there is no workspace.
+    """
+    found = _find(engagement_id)
+    _check_workspace(found)
+    audit = metadata.load(found.path).kind == Kind.AUDIT
+    checked = scope.load(found.path, audit)
+    change = None
+    if checked.content is not None:
+        change = scope_versions.find_change(found.path, checked.content)
+    return ScopeStatus(found.path / scope.FILE_NAME, audit, checked, change)
+
+
+def record_scope(
+    engagement_id: str, reason: str | None, expected: str | None = None
+) -> ScopeStatus:
+    """Records what is in `scope.yaml` now. Does nothing if it is the version recorded last.
+
+    It can be incomplete, but not wrong. `expected` is the SHA-256 of what the user has seen.
+    """
+    status = scope_status(engagement_id)
+    if status.checked.scope is None:
+        lines = ["Cannot record {} until this is fixed:".format(status.file)]
+        lines.extend("  " + str(problem) for problem in status.checked.report.problems)
+        raise HdockError("\n".join(lines))
+    change = status.change
+    if expected is not None and (change is None or change.sha256 != expected):
+        raise HdockError("{} has changed again. Repeat the command.".format(status.file))
+    if change is None:
+        return status
+    reason = (reason or "").strip() or None
+    if reason is None and change.needs_reason:
+        raise UsageError("Say why the scope changed: the reason cannot be empty.")
+    _record_scope(status.file.parent, change, reason)
+    return status
+
+
+def _record_scope(workspace: Path, change: Change, reason: str | None) -> None:
+    scope_versions.keep(workspace, change.content)
+    scope_versions.record(workspace, change.previous, change.sha256, reason)
 
 
 def start(engagement_id: str) -> ActionResult:
     """Starts the container, if both files of the engagement are complete and valid.
 
+    Raises `UnrecordedScopeError` if the scope was changed by hand since it was last recorded.
+    Before the first start there is nothing to explain, and it is recorded without a reason.
     Outside the dates of the engagement it only warns.
     """
     result, _ = _start(engagement_id)
@@ -300,6 +374,11 @@ def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
             )
         )
     _check_mount(found.container, found.path)
+    change = scope_versions.find_change(found.path, validation.scope_content)
+    if change is not None:
+        if change.needs_reason:
+            raise UnrecordedScopeError(engagement_id, change)
+        _record_scope(found.path, change, None)
     warning, detail = _check_dates(validation.engagement)
     if found.container.state == "running":
         return ActionResult(changed=False, warning=warning), detail
@@ -467,7 +546,8 @@ def _make_temporary(workspaces_dir: Path) -> Path:
         raise HdockError("Cannot write to {}: {}".format(workspaces_dir, error.strerror)) from error
 
 
-def _fill_workspace(directory: Path, engagement: Engagement, scope_content: bytes | None) -> None:
+def _fill_workspace(directory: Path, engagement: Engagement, scope_content: bytes | None) -> str:
+    """Returns the SHA-256 of the scope, whose copy is already in the logs."""
     for name in _DIRECTORIES:
         (directory / name).mkdir(mode=0o700)
     with resources.as_file(resources.files("hdock") / "resources" / "workspace") as template:
@@ -477,6 +557,7 @@ def _fill_workspace(directory: Path, engagement: Engagement, scope_content: byte
     if scope_content is not None:
         (directory / scope.FILE_NAME).write_bytes(scope_content)
     metadata.write(directory, engagement)
+    return scope_versions.keep(directory, documents.read_bytes(directory / scope.FILE_NAME))
 
 
 def _write_marker(directory: Path, engagement_id: str, marker: _Marker) -> None:

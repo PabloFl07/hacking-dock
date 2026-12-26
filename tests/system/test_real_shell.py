@@ -2,6 +2,7 @@ import re
 import shutil
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from real_podman import PREFIX, is_running, podman, read_actions, read_commands, wait_until
@@ -184,3 +185,40 @@ def test_podman_keys_do_not_close_the_shell(real):
         # In a single read, Podman would not recognize them and the test would prove nothing.
         time.sleep(0.3)
     assert shell.run("false") == 1
+
+
+def test_scope_changes_in_a_real_terminal(real, tmp_path):
+    """A change by hand is explained on starting, and another one is made in an editor.
+
+    Case: the editor does not get the terminal, or the question is not seen.
+    Affects: cli.scope, cli.start, core.host.open_editor
+    How: a line added by hand and `start` in a terminal; then `--edit` with a script that uses
+        the terminal and adds another line.
+    """
+    workspace = real.create("lab-one")
+    file = workspace / "scope.yaml"
+    assert real.run("start", "lab-one").returncode == 0
+    with file.open("a", encoding="utf-8") as scope:
+        scope.write("# By hand\n")
+    start = real.terminal("start", "lab-one")
+    start.expect("Why did it change")
+    assert "+# By hand" in start.text
+    start.send("Agreed\r")
+    assert start.wait() == 0
+
+    editor = tmp_path / "my editor"
+    editor.write_text('#!/bin/sh\nread -r line </dev/tty && echo "$line" >>"$1"\n')
+    editor.chmod(0o700)
+    # The real one: Podman uses it too.
+    runtime = Path(real.env["XDG_RUNTIME_DIR"])
+    before = set(runtime.glob("hdock-scope-*"))
+    real.env["EDITOR"] = "'{}'".format(editor)
+    real.env.pop("VISUAL", None)
+    edition = real.terminal("scope", "lab-one", "--edit", "--reason", "More")
+    edition.send("# In the editor\r")
+    edition.expect("Save it?")
+    edition.send("y\r")
+    assert edition.wait() == 0
+    assert file.read_text(encoding="utf-8").endswith("# By hand\n# In the editor\n")
+    assert read_actions(workspace) == ["create", "scope", "start", "scope", "scope"]
+    assert set(runtime.glob("hdock-scope-*")) <= before

@@ -81,7 +81,7 @@ def test_command_in_each_situation(
         assert after["State"] == effect
     if lab.exists():
         actions = [entry["action"] for entry in journal_of(lab)]
-        assert actions == ["create"] + [command] * (effect is not None)
+        assert actions == ["create", "scope"] + [command] * (effect is not None)
         # Nothing else ever changes, not even with rm.
         files.pop("logs/management.log")
         current = snapshot(lab)

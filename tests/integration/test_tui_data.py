@@ -45,7 +45,7 @@ def test_engagement_created_from_the_tui(cli, podman, lab, workspaces):
     """An engagement created in the TUI is the same as one created with the CLI.
 
     Case: the TUI passes the image or the description wrong, or hides why it failed.
-    Affects: tui.main_screen, tui.dialogs, core.creation.create
+    Affects: tui.main_screen, tui.new_dialogs, core.creation.create
     How: an ID that already exists, whose error comes from `core`, and then a free one.
     """
 
@@ -55,7 +55,7 @@ def test_engagement_created_from_the_tui(cli, podman, lab, workspaces):
 
             async def settle():
                 for _ in range(2):
-                    while not all(action.reported for action in app._main._actions):
+                    while app._main._actions.untold:
                         await pilot.pause(0.01)
                     await app.workers.wait_for_complete()
                     await pilot.pause()
@@ -81,7 +81,7 @@ def test_archive_and_delete_from_the_tui(cli, podman, lab, workspaces, tmp_path,
     """What is archived in the TUI is a real zip, and what is deleted is gone.
 
     Case: the TUI says that it was deleted, and the container or the files are still there.
-    Affects: tui.main_screen, tui.dialogs, core.workspaces
+    Affects: tui.main_screen, tui.delete_dialogs, core.workspaces
     How: `d`, "Archive first" and the name, on an engagement with a container.
     """
     downloads = tmp_path / "zips"
@@ -95,7 +95,7 @@ def test_archive_and_delete_from_the_tui(cli, podman, lab, workspaces, tmp_path,
 
             async def settle():
                 for _ in range(2):
-                    while not all(action.reported for action in app._main._actions):
+                    while app._main._actions.untold:
                         await pilot.pause(0.01)
                     await app.workers.wait_for_complete()
                     await pilot.pause()

@@ -1,5 +1,6 @@
 """The build of an image: its state, its thread and the panel that shows it."""
 
+import asyncio
 import threading
 import time
 from collections import deque
@@ -9,12 +10,17 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
+from textual.message import Message
 from textual.widgets import RichLog, Static
 
 from hdock.core import images
-from hdock.core.errors import HdockError
+from hdock.core.errors import HdockError, unexpected
 from hdock.core.images import Image
-from hdock.tui.widgets import KeyHint
+from hdock.tui.dialogs import ConfirmScreen
+from hdock.tui.palette import Command
+from hdock.tui.widgets import KeyHint, is_closing
+
+REFRESH_SECONDS = 0.25
 
 # The names that `images.build` passes to `on_step`, in order. `core` only announces the one that
 # starts: they are here to show the pending ones, and a test compares them with the Containerfile.
@@ -67,6 +73,11 @@ class Build:
         """It takes effect at the next line of output. If there are no more, the image is built."""
         self.cancelled = True
 
+    async def wait(self) -> None:
+        while not self.ended.is_set():
+            # Without blocking, so that Ctrl+C still works.
+            await asyncio.sleep(0.05)
+
     def _run(self) -> None:
         try:
             self.image = images.build(self.modes, self._on_line, on_step=self._on_step)
@@ -75,7 +86,7 @@ class Build:
         except HdockError as error:
             self.error = error
         except Exception as error:
-            self.error = HdockError("Unexpected error: {!r}".format(error))
+            self.error = unexpected(error)
         finally:
             self.ended_at = time.monotonic()
             self.ended.set()
@@ -105,8 +116,13 @@ class BuildPanel(Horizontal):
     `-output` on the screen unfolds it: the panels around it change too.
     """
 
+    class Built(Message):
+        """There is a new image."""
+
     def __init__(self) -> None:
         super().__init__(id="build", classes="panel")
+        # The last one, under way or not.
+        self.build: Build | None = None
         # What each text shows, to touch only what changes, and whether the error is written.
         self._shown: dict[str, str] = {}
         self._error_written = False
@@ -127,11 +143,82 @@ class BuildPanel(Horizontal):
             yield self._cancel_hints[1]
         yield RichLog(id="output", wrap=False, max_lines=_MAX_LINES)
 
-    def clear(self) -> None:
+    def on_mount(self) -> None:
+        self.set_interval(REFRESH_SECONDS, self.show_progress)
+
+    @property
+    def is_building(self) -> bool:
+        return self.build is not None and not self.build.ended.is_set()
+
+    @property
+    def can_be_cancelled(self) -> bool:
+        return self.is_building and not self.build.cancelled
+
+    @property
+    def untold(self) -> Build | None:
+        """The last one, if the user has not been told how it ended."""
+        if self.build is None or self.build.reported:
+            return None
+        return self.build
+
+    def start(self, modes: list[str]) -> None:
+        self.build = Build(modes)
+        self.build.start()
         self._error_written = False
         self.query_one(RichLog).clear()
+        self.screen.add_class("-has-build")
 
-    def show(self, build: Build) -> None:
+    def ask_to_cancel(self) -> None:
+        if not self.can_be_cancelled:
+            return
+        build = self.build
+
+        def answered(accepted: bool | None) -> None:
+            if accepted:
+                build.cancel()
+                self.show_progress()
+
+        self.app.push_screen(
+            ConfirmScreen(
+                "Cancel the build",
+                "What it has done so far is lost.",
+                "Cancel the build",
+                "Keep building",
+                danger=True,
+            ),
+            answered,
+        )
+
+    def show_progress(self) -> None:
+        """The build does not call the panel: this looks at it from time to time."""
+        if self.build is None or is_closing(self):
+            return
+        ended = self.build.ended.is_set() and not self.build.reported
+        if ended and self.build.error is not None:
+            # So that the cause is in sight.
+            self.screen.add_class("-output")
+        self._show(self.build)
+        if not ended:
+            return
+        self.build.reported = True
+        if self.build.image is not None:
+            self.notify("{}: built".format(self.build.image.tag), markup=False)
+            self.post_message(self.Built())
+
+    def commands(self) -> list[Command]:
+        found = []
+        if not self.is_building:
+            found.append(Command("Build an image", "build"))
+        if self.build is not None:
+            text = "Show the output of the build"
+            if self.screen.has_class("-output"):
+                text = "Hide the output of the build"
+            found.append(Command(text, "toggle_output"))
+        if self.can_be_cancelled:
+            found.append(Command("Cancel the build", "cancel_build"))
+        return found
+
+    def _show(self, build: Build) -> None:
         # Read once: the thread may end it halfway through.
         ended = build.ended.is_set()
         self._show_output(build, ended)
@@ -170,31 +257,11 @@ class BuildPanel(Horizontal):
 
     def _show_texts(self, build: Build, ended: bool) -> None:
         spent = elapsed_text(build.now() - build.started_at)
-        modes = ",".join(build.modes)
-        cause = ""
-        if not ended:
-            title = "Building {}, {}, step {} of {}".format(
-                modes, spent, max(len(build.steps), 1), len(build.steps) + len(_pending(build))
-            )
-            now = "Starting"
-            if build.steps:
-                now = build.steps[-1][0]
-            summary = [("Now", "bold $accent"), " " + now]
-            if build.cancelled:
-                title = "Cancelling the build of {}, {}".format(modes, spent)
-                summary = [("Cancelling…", "bold $warning"), " " + now]
-        elif build.image is not None:
-            title = "Built {} in {}".format(build.image.tag, spent)
-            summary = [("Done", "bold $success"), " {} in {}".format(build.image.tag, spent)]
-        elif build.error is not None:
-            title = "Failed after " + spent
-            cause = str(build.error).partition("\n")[0]
-            summary = [("Failed", "bold $error"), " after {}: {}".format(spent, cause)]
+        if ended:
+            title, summary = _ending(build, spent)
         else:
-            title = "Cancelled after " + spent
-            summary = [("Cancelled", "bold $warning"), " after " + spent]
-
-        self._change("#summary", Content.assemble(*summary))
+            title, summary = _progress(build, spent)
+        self._change("#summary", summary)
         unfolded = self.screen.has_class("-output")
         if ended and not unfolded:
             title = "Last build"
@@ -213,6 +280,34 @@ def elapsed_text(seconds: float) -> str:
     if minutes:
         return "{}m {}s".format(minutes, rest)
     return "{}s".format(rest)
+
+
+def _progress(build: Build, spent: str) -> tuple[str, Content]:
+    """The title of the panel, and its only line when it is folded."""
+    modes = ",".join(build.modes)
+    now = "Starting"
+    if build.steps:
+        now = build.steps[-1][0]
+    if build.cancelled:
+        title = "Cancelling the build of {}, {}".format(modes, spent)
+        return title, Content.assemble(("Cancelling…", "bold $warning"), " " + now)
+    title = "Building {}, {}, step {} of {}".format(
+        modes, spent, max(len(build.steps), 1), len(build.steps) + len(_pending(build))
+    )
+    return title, Content.assemble(("Now", "bold $accent"), " " + now)
+
+
+def _ending(build: Build, spent: str) -> tuple[str, Content]:
+    """The same, once it has ended."""
+    if build.image is not None:
+        text = "{} in {}".format(build.image.tag, spent)
+        return "Built " + text, Content.assemble(("Done", "bold $success"), " " + text)
+    if build.error is not None:
+        cause = str(build.error).partition("\n")[0]
+        text = " after {}: {}".format(spent, cause)
+        return "Failed after " + spent, Content.assemble(("Failed", "bold $error"), text)
+    text = " after " + spent
+    return "Cancelled" + text, Content.assemble(("Cancelled", "bold $warning"), text)
 
 
 def _pending(build: Build) -> list[str]:

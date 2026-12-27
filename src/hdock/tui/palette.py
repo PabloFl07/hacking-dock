@@ -1,11 +1,21 @@
 """What Textual's command palette offers: only hdock's actions."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 
 from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.content import Content
 from textual.markup import escape
+
+
+@dataclass(frozen=True)
+class Command:
+    """An entry of the palette. `engagement_id` is None if it does not depend on any."""
+
+    text: str
+    action: str
+    engagement_id: str | None = None
 
 
 class Commands(Provider):

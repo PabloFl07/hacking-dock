@@ -1,0 +1,160 @@
+"""What is done with an engagement, step by step: the question, the action and how it ended."""
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from hdock.core import creation, engagements, workspaces
+from hdock.core.engagements import ActionResult
+from hdock.core.errors import HdockError
+from hdock.core.images import Image
+from hdock.tui import terminal
+from hdock.tui.actions import Action
+from hdock.tui.delete_dialogs import ArchivedScreen, DeleteAnswer, DeleteScreen
+from hdock.tui.detail import Row, only_container
+from hdock.tui.dialogs import ConfirmScreen
+from hdock.tui.new_dialogs import NewScreen
+from hdock.tui.widgets import short_path
+
+if TYPE_CHECKING:
+    from hdock.tui.main_screen import MainScreen
+
+
+class Flows:
+    """`main` opens the dialogs, and is told about what begins, what ends and what fails."""
+
+    def __init__(self, main: "MainScreen") -> None:
+        self._main = main
+
+    def start(self, row: Row) -> None:
+        report = self._change_reporter("running", "was already running")
+        self._main.begin(Action(row.status.id, "starting", engagements.start, report))
+
+    def stop(self, row: Row) -> None:
+        report = self._change_reporter("stopped", "was already stopped")
+        self._main.begin(Action(row.status.id, "stopping", engagements.stop, report))
+
+    def open_shell(self, row: Row) -> None:
+        """Lends the terminal to the shell. It blocks the TUI, not the threads."""
+        engagement_id = row.status.id
+        result = None
+        problem = None
+        with self._main.app.suspend():
+            try:
+                result = terminal.open_shell(engagement_id)
+            except HdockError as error:
+                problem = str(error)
+        self._main.measure_again()
+        if problem is not None:
+            self._main.show_error(problem)
+            return
+        if result.warning is not None:
+            self._main.warn(result.warning)
+        if not result.running:
+            self._main.warn(
+                "{}: the session was cut off: the container is no longer running.".format(
+                    engagement_id
+                )
+            )
+        self._main.reload_now()
+
+    def create(self, dialog: NewScreen, engagement_id: str, image: Image, text: str) -> None:
+        """What the dialog asks for. It stays open until the engagement is created."""
+
+        def operation(engagement_id: str) -> ActionResult:
+            creation.create(engagement_id, image, text)
+            return ActionResult(changed=True)
+
+        def report(action: Action) -> None:
+            if action.error is not None:
+                # If the ID was taken, the engagement that has it is not being created.
+                self._main.forget(action)
+                dialog.show_problem(str(action.error))
+            else:
+                dialog.close_with(engagement_id)
+
+        self._main.begin(Action(engagement_id, "creating", operation, report))
+
+    def archive(self, row: Row) -> None:
+        engagement_id = row.status.id
+
+        def report(action: Action) -> None:
+            if action.error is not None:
+                self._main.show_error(str(action.error))
+                return
+            # It has changed nothing, so there is no need to wait for another read.
+            self._main.forget(action)
+            now = self._main.find(engagement_id)
+            deletable = now is not None and not only_container(now.status)
+            path = short_path(action.result.path)
+
+            def closed(delete: bool | None) -> None:
+                if delete:
+                    self._delete_data(now, archived=True)
+
+            self._main.app.push_screen(
+                ArchivedScreen(engagement_id, action.result, path, deletable), closed
+            )
+
+        self._main.begin(Action(engagement_id, "archiving", workspaces.archive, report))
+
+    def delete(self, row: Row) -> None:
+        if only_container(row.status):
+            self.delete_container(row)
+        else:
+            self._delete_data(row, archived=False)
+
+    def _delete_data(self, row: Row, archived: bool) -> None:
+        def closed(answer: DeleteAnswer | HdockError | None) -> None:
+            if isinstance(answer, HdockError):
+                self._main.show_error(str(answer))
+            elif answer == DeleteAnswer.DELETE:
+                report = self._change_reporter("deleted", "deleted")
+                self._main.begin(Action(row.status.id, "deleting", _delete, report))
+            elif answer == DeleteAnswer.ARCHIVE:
+                self.archive(row)
+
+        self._main.app.push_screen(DeleteScreen(row.status, row.directory, archived), closed)
+
+    def delete_container(self, row: Row) -> None:
+        engagement_id = row.status.id
+
+        def closed(accepted: bool | None) -> None:
+            if accepted:
+                report = self._change_reporter("container deleted", "had no container already")
+                self._main.begin(
+                    Action(engagement_id, "deleting", engagements.remove_container, report)
+                )
+
+        self._main.app.push_screen(
+            ConfirmScreen(
+                "Delete the container of " + engagement_id,
+                "Anything in the container outside /workspace will be lost. "
+                "No directory is touched.",
+                "Delete the container",
+                "Keep it",
+                danger=True,
+            ),
+            closed,
+        )
+
+    def _change_reporter(self, done: str, unchanged: str) -> Callable[[Action], None]:
+        """For the actions on an engagement of the list. `unchanged` is for when it already was."""
+
+        def report(action: Action) -> None:
+            if action.error is not None:
+                self._main.show_error(str(action.error))
+                return
+            text = unchanged
+            if action.result.changed:
+                text = done
+            self._main.notify("{}: {}".format(action.engagement_id, text), markup=False)
+            if action.result.warning is not None:
+                self._main.warn(action.result.warning)
+            self._main.reload_now()
+
+        return report
+
+
+def _delete(engagement_id: str) -> ActionResult:
+    workspaces.delete(engagement_id)
+    return ActionResult(changed=True)

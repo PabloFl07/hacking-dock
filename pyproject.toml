@@ -43,6 +43,7 @@ select = [
     "B",        # common bugs
     "UP",       # modern syntax
     "SIM",      # simplifications
+    "C90",      # functions with too many branches
     "PTH",      # pathlib instead of os.path
     "S",        # security (bandit)
 ]

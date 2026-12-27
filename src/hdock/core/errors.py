@@ -25,3 +25,8 @@ class PodmanError(HdockError):
 
 class JournalError(HdockError):
     """The management log could not be written."""
+
+
+def unexpected(error: Exception) -> HdockError:
+    """For what nobody foresaw, so that it is shown like the others."""
+    return HdockError("Unexpected error: {!r}".format(error))

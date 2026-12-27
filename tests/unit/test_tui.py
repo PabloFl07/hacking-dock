@@ -27,11 +27,15 @@ from hdock.core.metadata import Engagement
 from hdock.core.readiness import UnrecordedScopeError
 from hdock.core.scope_versions import Change
 from hdock.core.workspaces import Archive, Workspace
+from hdock.tui import build as build_module
 from hdock.tui import main_screen
+from hdock.tui import terminal as terminal_module
 from hdock.tui.app import HdockApp
 from hdock.tui.build import STEPS
-from hdock.tui.dialogs import ArchivedScreen, BuildScreen, DeleteScreen, ErrorScreen, NewScreen
+from hdock.tui.delete_dialogs import ArchivedScreen, DeleteScreen
+from hdock.tui.dialogs import ErrorScreen
 from hdock.tui.main_screen import MainScreen
+from hdock.tui.new_dialogs import BuildScreen, NewScreen
 
 WIDE = (120, 34)
 NARROW = (80, 24)
@@ -226,7 +230,7 @@ class FakeBuilder:
 def builder(core, monkeypatch):
     fake = FakeBuilder(core)
     monkeypatch.setattr(images, "build", fake.build)
-    monkeypatch.setattr(main_screen, "BUILD_REFRESH_SECONDS", 0.05)
+    monkeypatch.setattr(build_module, "REFRESH_SECONDS", 0.05)
     yield fake
     # So that no thread is left waiting.
     fake.end()
@@ -242,7 +246,7 @@ class Terminal:
     async def settle(self):
         # Reading the data may start a measurement.
         for _ in range(2):
-            await self.until(lambda: all(item.reported for item in self.main._actions))
+            await self.until(lambda: not self.main._actions.untold)
             await self.app.workers.wait_for_complete()
             await self.pilot.pause()
 
@@ -309,7 +313,7 @@ def test_main_screen_fits_the_terminal(core, size, visible, hidden):
     """Each size shows its panels, and everything in them is whole.
 
     Case: at 80x24 a panel pushes the key bar off the screen, or a column is cut.
-    Affects: tui.main_screen, tui.widgets, hdock.tcss
+    Affects: tui.main_screen, tui.tables, tui.detail, hdock.tcss
     How: two engagements and an image, in the sizes where the layout changes.
     """
 
@@ -335,7 +339,7 @@ def test_missing_data_is_named(core):
     """What is not known has a text, and core's warning explains why.
 
     Case: an engagement without a workspace breaks the screen or shows None.
-    Affects: tui.widgets.Detail, tui.main_screen
+    Affects: tui.detail, tui.tables
     How: only a container is left; its workspace must not be measured.
     """
     core.statuses = [engagement("old-lab", State.NO_WORKSPACE, warning="Its files are gone.")]
@@ -364,7 +368,7 @@ def test_build_date_of_an_image_is_relative(core, built_at, expected):
     """The time is shown only for the images built today.
 
     Case: yesterday's image says "today", and an engagement starts with old packages.
-    Affects: tui.main_screen
+    Affects: tui.widgets.built_text, tui.tables.ImagesPanel
     How: images around midnight, one of them in another time zone, at a fixed time.
     """
     core.images = [built("light", built_at)]
@@ -379,7 +383,7 @@ def test_empty_lists_say_so(core):
     """With nothing to show, each panel says it.
 
     Case: on first use the screen is blank and seems to be still loading.
-    Affects: tui.widgets.ListPanel
+    Affects: tui.tables.ListPanel
     How: without engagements or images, and then with one engagement.
     """
     core.statuses, statuses = [], core.statuses
@@ -400,7 +404,7 @@ def test_data_is_not_markup(core):
     """A description with markup is shown as it was written.
 
     Case: a program in the container edits engagement.yaml and changes or breaks the screen.
-    Affects: tui.widgets.Detail
+    Affects: tui.detail.Detail
     How: a description with a valid tag and a warning with one that is not closed.
     """
     core.statuses = [engagement("lab-web", description="[bold]x[/]", warning="[red] damaged [/b]")]
@@ -416,7 +420,7 @@ def test_refresh_keeps_the_selected_engagement(core):
     """A refresh keeps the same engagement selected, even if its position changes.
 
     Case: another one appears above, and the next key acts on the wrong engagement.
-    Affects: tui.widgets.Table.fill
+    Affects: tui.tables.Table.fill
     How: lab-web is selected and a new one comes before it.
     """
 
@@ -435,7 +439,7 @@ def test_refresh_after_the_selected_engagement_is_gone(core):
     """If the selected engagement disappears, another one is selected and its detail shown.
 
     Case: `hdock rm` in another terminal leaves the TUI with the detail of what is gone.
-    Affects: tui.widgets.Table.fill, tui.main_screen
+    Affects: tui.tables.Table.fill, tui.main_screen
     How: the last one is selected and deleted, and then the other one too.
     """
 
@@ -457,7 +461,7 @@ def test_refresh_without_changes_does_not_measure_again(core):
     """The files are measured again only if the engagement changes.
 
     Case: every five seconds the TUI walks a workspace with thousands of files.
-    Affects: tui.main_screen
+    Affects: tui.detail.Detail.show
     How: a refresh with the same data, and another one with a new state.
     """
 
@@ -477,7 +481,7 @@ def test_files_are_measured_again_after_the_shell(core, error):
     """On coming back from a shell, the files are counted again.
 
     Case: five captures are saved, and the detail goes on showing the figures from before.
-    Affects: tui.main_screen.MainScreen.action_shell
+    Affects: tui.flows.Flows.open_shell, tui.detail.Detail.forget
     How: a shell in a running engagement, which stays the same; it ends well and with an error.
     """
 
@@ -522,7 +526,7 @@ def test_slow_measurement_goes_to_its_engagement(core):
     """While an engagement is measured, another can be selected, and the results do not mix.
 
     Case: the size of a large workspace appears in the detail of another engagement.
-    Affects: tui.main_screen
+    Affects: tui.detail.Detail
     How: lab-demo is not measured until lab-web has been selected and measured.
     """
     release = threading.Event()
@@ -563,7 +567,7 @@ def test_workspace_deleted_while_measuring(core):
     """If the workspace disappears while it is measured, the TUI goes on.
 
     Case: `hdock rm --data` in another terminal closes the TUI with a traceback.
-    Affects: tui.main_screen
+    Affects: tui.detail.Detail
     How: measuring raises the error of a directory that does not exist.
     """
 
@@ -683,13 +687,13 @@ def test_shell_warns_before_opening(core, monkeypatch):
     """What `core` warns about is written before the shell takes the terminal.
 
     Case: working outside the agreed dates from the TUI, without knowing it.
-    Affects: tui.main_screen.MainScreen.action_shell
+    Affects: tui.terminal.open_shell
     How: a stopped engagement whose start comes with a warning.
     """
     core.ready = ActionResult(changed=True, warning="lab-web: it does not begin until 2027-01-11.")
     written = []
     before = []
-    monkeypatch.setattr(main_screen, "_write", written.append)
+    monkeypatch.setattr(terminal_module, "write", written.append)
 
     def shell():
         before.extend(written)
@@ -885,7 +889,7 @@ def test_each_state_has_its_actions(core, state, hints, calls, size):
 
     Case: `s` on an engagement that is already running does something, or an engagement without a
         container cannot be used again.
-    Affects: tui.widgets.ACTIONS, tui.main_screen
+    Affects: tui.detail.ACTIONS, tui.main_screen
     How: every key in each state; the engagement goes back to it before the next key. `d` only
         opens a dialog, and Esc closes it.
     """
@@ -912,7 +916,7 @@ def test_missing_container_can_be_created_again(core, size):
     """The details say that starting it creates a container, and that the files are kept.
 
     Case: the user believes that the engagement is lost and deletes its data.
-    Affects: tui.widgets.Detail
+    Affects: tui.detail.Detail
     How: an engagement without a container, also in the smallest size that shows warnings.
     """
 
@@ -929,7 +933,7 @@ def test_only_enter_opens_the_shell(core):
     """A click on the selected row does not open the shell; Enter does.
 
     Case: a click to focus the table starts a container that was stopped on purpose.
-    Affects: tui.widgets.EngagementsTable
+    Affects: tui.tables.EngagementsTable
     How: two clicks on the selected row and then Enter.
     """
 
@@ -966,7 +970,7 @@ def test_action_under_way_is_shown_and_not_repeated(core, monkeypatch):
     """While a container stops, its row says so and takes no more actions. The others do.
 
     Case: stopping takes ten seconds, nothing seems to happen, and the user presses again.
-    Affects: tui.main_screen
+    Affects: tui.actions.Actions, tui.main_screen
     How: a stop that does not end until another engagement has been started.
     """
     release = threading.Event()
@@ -1006,7 +1010,7 @@ def test_old_read_does_not_undo_an_action(core, monkeypatch):
     """A read that started before the action ended does not show the old state.
 
     Case: after stopping, the row says "running" again for five seconds.
-    Affects: tui.main_screen
+    Affects: tui.actions.Actions, tui.main_screen
     How: a read takes its data and does not deliver it until the stop has ended.
     """
     release = threading.Event()
@@ -1054,7 +1058,7 @@ def test_result_of_an_action_is_told(core, result, messages):
     """The user is told how the action ended, warnings included.
 
     Case: an action that was not logged looks as if it had been.
-    Affects: tui.main_screen
+    Affects: tui.flows
     How: a stop that changes nothing, and one that `core` answers with a warning.
     """
     core.result = result
@@ -1071,7 +1075,7 @@ def test_failed_action_does_not_close_the_tui(core):
     """An action that fails shows its whole message, and the TUI goes on.
 
     Case: a container that does not start leaves its row as "starting…" forever.
-    Affects: tui.main_screen
+    Affects: tui.actions.Actions, tui.flows
     How: a start that fails, and again once the cause is solved.
     """
     core.action_error = PodmanError("Podman failed\nport already in use")
@@ -1093,7 +1097,7 @@ def test_shell_gets_the_terminal_and_the_tui_comes_back(core, monkeypatch):
     """The shell receives the type of terminal, and on closing it the data is refreshed.
 
     Case: the shell has no colors, or the engagement it started is still shown as stopped.
-    Affects: tui.main_screen
+    Affects: tui.flows.Flows.open_shell, tui.terminal
     How: a shell on a stopped engagement, with TERM and COLORTERM.
     """
     monkeypatch.setenv("TERM", "xterm-kitty")
@@ -1112,7 +1116,7 @@ def test_warning_after_the_shell_is_shown(core):
     """What `core` warns about when the shell closes is shown on coming back.
 
     Case: the logs were deleted during the session, and nobody finds out.
-    Affects: tui.main_screen.MainScreen.action_shell
+    Affects: tui.flows.Flows.open_shell
     How: a shell that ends normally, with a warning.
     """
     core.shell_warning = "lab-demo: part of the logs was missing"
@@ -1129,7 +1133,7 @@ def test_shell_cut_off_is_told(core):
     """If the container stops with the shell open, the user is told.
 
     Case: the shell disappears without explanation.
-    Affects: tui.main_screen
+    Affects: tui.flows.Flows.open_shell
     How: a shell after which the container is no longer running.
     """
     core.shell = lambda: False
@@ -1153,7 +1157,7 @@ def test_failed_shell_does_not_close_the_tui(core, failure, expected):
     """Whatever happens in the shell, the TUI comes back and says it.
 
     Case: Ctrl+C while the container starts closes the whole TUI, because asyncio takes it.
-    Affects: tui.main_screen
+    Affects: tui.flows.Flows.open_shell, tui.terminal.open_shell
     How: a shell that raises each error; the last one is a real SIGINT to the process. Then
         asyncio must have its handler back.
     """
@@ -1182,7 +1186,7 @@ def test_quitting_waits_for_the_action(core, monkeypatch, error):
     """On quitting in the middle of an action, the terminal says what is missing and waits.
 
     Case: the TUI closes at once and nobody finds out that the container did not stop.
-    Affects: tui.app, tui.main_screen
+    Affects: tui.app, tui.actions.Actions.finish
     How: `q` twice during a stop that ends when the message has been written.
     """
     core.action_error = error
@@ -1205,7 +1209,7 @@ def test_quitting_waits_for_the_action(core, monkeypatch, error):
         release.set()
 
     monkeypatch.setattr(engagements, "stop", slow)
-    monkeypatch.setattr(main_screen, "_write", write)
+    monkeypatch.setattr(terminal_module, "write", write)
     try:
         if error is None:
             HdockApp().run(headless=True, size=WIDE, auto_pilot=quit_midway)
@@ -1222,7 +1226,7 @@ def test_tui_can_be_closed_at_any_moment(core):
     """Closing the TUI is clean, whatever it was doing, and the action is carried out.
 
     Case: `q` right after `x` waits forever, or during a refresh it ends with a traceback.
-    Affects: tui.app, tui.main_screen, tui.widgets.Detail
+    Affects: tui.app, tui.main_screen, tui.actions, tui.detail.Detail
     How: a stop and, after a growing number of turns of the event loop, the exit.
     """
     for turns in (0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89):
@@ -1246,7 +1250,7 @@ def test_tui_can_be_closed_while_creating(core):
     """Closing the TUI during a creation, even one that fails, waits for it and tells the error.
 
     Case: the ID was taken, but the TUI closes without saying that nothing was created.
-    Affects: tui.app, tui.main_screen, tui.dialogs.NewScreen
+    Affects: tui.app, tui.actions, tui.new_dialogs.NewScreen
     How: a creation that fails and, after a growing number of turns of the event loop, the
         exit. If the dialog had time to show the error, it is not repeated.
     """
@@ -1271,7 +1275,7 @@ def test_tui_can_be_closed_while_creating(core):
         except HdockError as error:
             told = str(error) == "It already exists"
         assert app.return_code == 0, turns
-        assert told or app._main._actions == [] or app._main._actions[0].reported, turns
+        assert told or not app._main._actions.untold, turns
         assert [call[0] for call in core.calls] == ["create"], turns
 
 
@@ -1325,7 +1329,7 @@ def test_new_engagement_is_created_and_selected(core):
     """What is typed reaches `core`, and the new engagement ends up selected.
 
     Case: after creating it, Enter opens the shell of the one that was selected before.
-    Affects: tui.dialogs.NewScreen, tui.main_screen
+    Affects: tui.new_dialogs.NewScreen, tui.flows, tui.main_screen
     How: an ID with the keys of the main screen, a description and Enter; the new one is not
         the first of the list, and the images were being shown at 80x24.
     """
@@ -1349,7 +1353,7 @@ def test_invalid_id_cannot_be_created(core, engagement_id):
     """With an invalid ID neither Enter nor the button do anything.
 
     Case: the user finds out that the ID is not valid after filling in everything.
-    Affects: tui.dialogs.NewScreen
+    Affects: tui.new_dialogs.NewScreen
     How: several invalid IDs and Enter, and then one that is valid.
     """
 
@@ -1373,7 +1377,7 @@ def test_image_can_be_chosen(core):
     """The newest image is marked, the old ones carry a warning, and any can be chosen.
 
     Case: the engagement is created with an image that is not the one marked.
-    Affects: tui.dialogs.NewScreen
+    Affects: tui.new_dialogs.NewScreen
     How: two images, one of them ten days old, which is chosen with the keyboard.
     """
     core.images.append(built("old", "2026-12-14T10:00:00+01:00"))
@@ -1394,7 +1398,7 @@ def test_arrows_move_between_the_fields(core):
     """The whole dialog can be used with the arrows, without the mouse or Tab.
 
     Case: the arrows go round the image list and never leave it, or change the image on the way.
-    Affects: tui.dialogs.NewScreen
+    Affects: tui.new_dialogs.NewScreen
     How: down from the ID to the last button and back up, with two images; then the second one
         is chosen on the way to Create.
     """
@@ -1430,7 +1434,7 @@ def test_failed_creation_keeps_what_was_typed(core):
     """The error is shown inside the dialog, and it can be corrected and tried again.
 
     Case: the ID already exists and the description has to be typed again.
-    Affects: tui.dialogs.NewScreen, tui.main_screen
+    Affects: tui.new_dialogs.NewScreen, tui.flows.Flows.create
     How: a creation that fails, a digit added to the ID and another attempt that works. The
         engagement that already had the ID must not look as if it were being created.
     """
@@ -1478,7 +1482,7 @@ def test_dialog_stays_while_creating(core, monkeypatch):
     """While it is being created, the dialog says so and cannot be closed or repeated.
 
     Case: a second Enter tries to create it twice, and the error hides that it was created.
-    Affects: tui.dialogs.NewScreen
+    Affects: tui.new_dialogs.NewScreen
     How: a creation that does not end until Enter and Esc have been pressed.
     """
     release = threading.Event()
@@ -1512,7 +1516,7 @@ def test_dialog_can_be_cancelled(core):
     """Esc and Cancel close the dialog without creating anything.
 
     Case: Esc with a valid ID creates the engagement.
-    Affects: tui.dialogs.NewScreen
+    Affects: tui.new_dialogs.NewScreen
     How: a valid ID and each way of cancelling.
     """
 
@@ -1557,7 +1561,7 @@ def test_creation_dialog_fits_the_smallest_terminal(core):
     """With many images, a long ID and a long error, the buttons are still on the screen.
 
     Case: after a month of builds, the button to create is below the end of the screen.
-    Affects: tui.dialogs.NewScreen, hdock.tcss
+    Affects: tui.new_dialogs.NewScreen, hdock.tcss
     How: twenty images, an ID of 40 characters and an error of ten lines, at 80x24.
     """
     core.images = [built("image-{}".format(n), "2026-12-24T09:48:00+01:00") for n in range(20)]
@@ -1593,7 +1597,7 @@ def test_build_is_followed_until_the_image_is_listed(core, builder):
     """The panel shows each step and the output, and at the end the image is in the list.
 
     Case: the build ends and nothing says so, or the new image cannot be used until a refresh.
-    Affects: tui.build, tui.main_screen, tui.dialogs.BuildScreen
+    Affects: tui.build, tui.main_screen, tui.new_dialogs.BuildScreen
     How: a build with two steps and lines with color and with markup; `b` during it must not
         start another one; and then `n`, which must offer the new image.
     """
@@ -1653,7 +1657,7 @@ def test_build_goes_on_during_a_shell(core, builder):
     """The build does not wait for the screen, which is blocked while a shell is open.
 
     Case: a shell is open for an hour, and on closing it the build is where it was.
-    Affects: tui.build.Build, tui.main_screen
+    Affects: tui.build.Build, tui.flows.Flows.open_shell
     How: the simulated shell blocks the main thread until the build has ended, with more output
         than is shown at once.
     """
@@ -1670,7 +1674,7 @@ def test_build_goes_on_during_a_shell(core, builder):
         nonlocal build
         core.shell = shell
         await terminal.press("b", "enter")
-        build = terminal.main._last_build
+        build = terminal.main._build_panel.build
         await terminal.press("enter")
         assert core.calls[-1][0] == "shell"
         await terminal.shows("Built hdock:light-2026.12.24")
@@ -1686,7 +1690,7 @@ def test_failed_build_shows_its_cause(core, builder):
     """If the build fails, its output unfolds with the whole error, and the TUI goes on.
 
     Case: the panel says that it failed, and the cause is hidden or cut at the edge.
-    Affects: tui.build, tui.main_screen
+    Affects: tui.build
     How: a failure with the output folded, with a long line in the error, at 80x24; and then
         another build, which must not show anything of the first one.
     """
@@ -1718,7 +1722,7 @@ def test_build_can_be_cancelled(core, builder):
 
     Case: `c` by mistake loses several minutes, or the panel says that it was cancelled while
         Podman goes on.
-    Affects: tui.main_screen, tui.build, tui.dialogs.ConfirmScreen
+    Affects: tui.build, tui.dialogs.ConfirmScreen
     How: `c` with Esc and with Enter, which must not cancel; then it is accepted, and the build
         writes its next line later.
     """
@@ -1772,7 +1776,7 @@ def test_quitting_cancels_the_build(core, builder, capsys, late):
                 await terminal.press(answer)
                 assert terminal.app.screen is terminal.main
         await terminal.pilot.press("q", "left")
-        threading.Thread(target=end_later, args=(app._main._last_build,)).start()
+        threading.Thread(target=end_later, args=(app._main._build_panel.build,)).start()
         await terminal.pilot.press("enter")
 
     def end_later(build):
@@ -1792,7 +1796,7 @@ def test_quitting_cancels_the_build(core, builder, capsys, late):
     app = HdockApp()
     app.run(headless=True, size=WIDE, auto_pilot=pilot_scenario)
     assert app.return_code == 0
-    assert app._main._last_build.ended.is_set()
+    assert app._main._build_panel.build.ended.is_set()
     assert builder.stopped == (not late)
     shown = capsys.readouterr().err
     assert "Stopping the build…" in shown
@@ -1856,7 +1860,7 @@ def test_modes_are_chosen_before_building(core, builder, monkeypatch):
     """With several modes none is marked, and it can only be built with at least one.
 
     Case: it builds a mode that nobody asked for, or an empty list reaches `core`.
-    Affects: tui.dialogs.BuildScreen
+    Affects: tui.new_dialogs.BuildScreen
     How: three modes, of which two are marked with the arrows and the space bar.
     """
     monkeypatch.setattr(tools, "available_modes", lambda: ["ad", "light", "web"])
@@ -1909,7 +1913,7 @@ def test_nothing_is_deleted_without_the_exact_name(core, typed):
     """With anything but the exact name, Enter keeps the engagement and the button is disabled.
 
     Case: the data of an engagement is lost with a typo or by pressing Enter.
-    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    Affects: tui.delete_dialogs.DeleteScreen, tui.flows
     How: names that are almost the right one, with the button, with Enter and with Esc.
     """
 
@@ -1937,7 +1941,7 @@ def test_engagement_is_deleted_with_its_name(core, way):
     """The dialog shows what would be lost, and with the exact name it is deleted.
 
     Case: the dialog shows the data of another engagement, or the deleted one is still listed.
-    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    Affects: tui.delete_dialogs.DeleteScreen, tui.flows
     How: the second one of the list, with Enter and with the button.
     """
 
@@ -1980,7 +1984,7 @@ def test_delete_dialog_depends_on_the_container(core, state, container, archive)
     """The container is only mentioned if there is one, and a running one cannot be archived.
 
     Case: "Archive first" on a running engagement always ends in an error.
-    Affects: tui.dialogs.DeleteScreen
+    Affects: tui.delete_dialogs.DeleteScreen
     How: each state that has a workspace.
     """
     core.statuses = [engagement("lab-web", state)]
@@ -1999,7 +2003,7 @@ def test_delete_dialog_opens_before_checking(core, monkeypatch):
 
     Case: the check takes two seconds, and the name typed meanwhile reaches the main screen,
         where its `x` stops the container.
-    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    Affects: tui.delete_dialogs.DeleteScreen
     How: a check that does not end until the exact name and Enter have been typed.
     """
     release = threading.Event()
@@ -2035,14 +2039,14 @@ def test_check_that_ends_at_once(core, monkeypatch):
     """The result of the check is shown even if it is ready before anything else happens.
 
     Case: a small workspace is measured before the dialog is drawn, and the TUI closes.
-    Affects: tui.dialogs.DeleteScreen, tui.main_screen
+    Affects: tui.delete_dialogs.DeleteScreen
     How: a check without a thread, which answers in the same call that asks for it.
     """
 
-    def check(self, dialog, engagement_id):
-        self._checked(self.Checked(dialog, core.check_deletable(engagement_id), None))
+    def check(self):
+        self._check_ended(self.Checked(core.check_deletable("lab-demo"), None))
 
-    monkeypatch.setattr(main_screen.MainScreen, "_check", check)
+    monkeypatch.setattr(DeleteScreen, "_check", check)
 
     async def scenario(terminal):
         await terminal.press("d")
@@ -2056,7 +2060,7 @@ def test_check_that_ends_after_closing_the_dialog(core, monkeypatch, error):
     """If the dialog is closed before the check ends, its result is ignored.
 
     Case: the error of a check that no longer matters closes the dialog opened afterwards.
-    Affects: tui.main_screen, tui.dialogs.DeleteScreen
+    Affects: tui.delete_dialogs.DeleteScreen
     How: a check that ends after Esc, with an error or without it, with the creation dialog open.
     """
     release = threading.Event()
@@ -2087,7 +2091,7 @@ def test_what_cannot_be_deleted_says_why(core):
     """If `core` refuses, its whole message is shown, and nothing is deleted.
 
     Case: the dialog stays with "…" for ever, without saying that there are locked files.
-    Affects: tui.main_screen
+    Affects: tui.delete_dialogs.DeleteScreen, tui.flows
     How: a refusal with the commands that fix it.
     """
     core.check_error = HdockError("There are files your user cannot delete:\n  chmod -R u+rwX /w")
@@ -2116,7 +2120,7 @@ def test_data_of_others_is_never_deleted(core, status):
     """If the directory is missing or is not the container's, only the container is deleted.
 
     Case: the files of another engagement, or of the user, are deleted with the container.
-    Affects: tui.widgets.only_container, tui.main_screen
+    Affects: tui.detail.only_container, tui.flows.Flows.delete
     How: each case; Enter, Esc, and then accepting.
     """
     core.statuses = [status]
@@ -2138,7 +2142,7 @@ def test_archive_shows_where_it_is_and_what_it_lacks(core):
     """After archiving, a dialog shows the path, the digest and what is not in the zip.
 
     Case: something is deleted because it was archived, and the zip did not have it.
-    Affects: tui.main_screen, tui.dialogs.ArchivedScreen
+    Affects: tui.flows.Flows.archive, tui.delete_dialogs.ArchivedScreen
     How: a zip that lacks a file with markup in its name and has another one renamed; Enter
         closes and deletes nothing, and the other button asks for the name, without offering to
         archive again.
@@ -2174,7 +2178,7 @@ def test_archive_first_and_then_delete(core):
     """From the delete dialog it can be archived first, and the name is still needed.
 
     Case: archiving first deletes at the end without asking, or forgets about deleting.
-    Affects: tui.main_screen, tui.dialogs
+    Affects: tui.flows, tui.delete_dialogs
     How: with the exact name already typed before choosing to archive.
     """
 
@@ -2202,7 +2206,7 @@ def test_failed_archive_or_deletion_is_shown(core, key):
     """The error is shown whole, and the engagement can be used again.
 
     Case: the zip fails, and the dialog says that it is archived.
-    Affects: tui.main_screen
+    Affects: tui.flows
     How: a failure in each action; afterwards, the engagement can be started.
     """
     core.action_error = HdockError("No space left.\nThe workspace has not changed.")
@@ -2226,7 +2230,7 @@ def test_quitting_while_archiving_tells_where_it_is(core, monkeypatch, capsys):
     """If the TUI is closed while archiving, the terminal shows the same as the CLI.
 
     Case: the zip is somewhere, and nobody knows where or what it lacks.
-    Affects: tui.main_screen.MainScreen.finish
+    Affects: tui.actions.Actions.finish, tui.terminal
     How: an archive that takes 0.3 seconds, and quitting meanwhile.
     """
     core.skipped = ("a.sock", "b.sock")
@@ -2264,7 +2268,7 @@ def test_dialog_under_another_one_closes_itself(core, builder, monkeypatch):
 
     Case: a creation ends while the TUI asks about quitting: the question disappears, `q` stops
         working and "Creating…" stays for ever.
-    Affects: tui.dialogs._LateScreen, tui.app
+    Affects: tui.dialogs.LateScreen, tui.app
     How: a slow creation during a build, with the question open when it ends.
     """
     release = threading.Event()
@@ -2299,7 +2303,7 @@ def test_archive_and_delete_dialogs_fit_the_smallest_terminal(core):
     """With the longest ID and many items out of the zip, the buttons are on the screen.
 
     Case: at 80x24 the button to keep the engagement is below the edge.
-    Affects: tui.dialogs, hdock.tcss
+    Affects: tui.delete_dialogs, hdock.tcss
     How: an ID of 40 characters and thirty items of each kind.
     """
     name = "a" * 40
@@ -2343,7 +2347,7 @@ def test_filter_looks_in_the_texts_of_the_engagement(core, typed, found):
     """The list keeps the engagements that contain the text, ignoring case and accents.
 
     Case: a description with an accent cannot be found without typing it, or a state is not found.
-    Affects: tui.main_screen
+    Affects: tui.tables.EngagementsPanel
     How: three engagements with different descriptions, states and modes; one
         description looks like markup.
     """
@@ -2369,7 +2373,7 @@ def test_letters_in_the_filter_are_not_actions(core):
     """What is typed in the filter is only text.
 
     Case: a filter with an `x` stops a container, or one with a `q` closes the TUI.
-    Affects: tui.main_screen, tui.widgets.EngagementsPanel
+    Affects: tui.main_screen, tui.tables.EngagementsPanel
     How: the keys of all the actions, one by one.
     """
 
@@ -2386,7 +2390,7 @@ def test_filter_stays_until_it_is_removed(core):
     """Enter goes back to the list with the filter on, and Esc removes it from both places.
 
     Case: the filter cannot be removed, or a refresh loses it or changes the selection.
-    Affects: tui.main_screen
+    Affects: tui.tables.EngagementsPanel
     How: Enter, a refresh with a new engagement before the others, and Esc in the list; then Esc
         in the field, and Enter with the field empty.
     """
@@ -2422,7 +2426,7 @@ def test_new_engagement_is_not_hidden_by_the_filter(core, typed, kept):
     """The filter is removed only if it would hide the engagement just created.
 
     Case: the new engagement is not seen, and Enter opens the shell of another one.
-    Affects: tui.main_screen
+    Affects: tui.tables.EngagementsPanel, tui.main_screen
     How: a creation with a filter that leaves the new one out, and with one that does not.
     """
 
@@ -2440,7 +2444,7 @@ def test_filter_and_palette_fit_the_terminal(core, size):
     """In every size the filter is at the end of its panel, and the palette is whole.
 
     Case: at 80x24 the filter opens under the images, or the last commands are cut.
-    Affects: tui.main_screen, hdock.tcss
+    Affects: tui.tables, tui.palette, hdock.tcss
     How: `/` with the images in sight if they hide the list, and then the palette.
     """
 
@@ -2507,7 +2511,7 @@ def test_palette_offers_what_can_be_done(core, status, own):
     """The palette has the actions of the selected engagement and the general ones, no others.
 
     Case: it offers to start what is running, or Textual's own commands.
-    Affects: tui.main_screen.MainScreen.commands, tui.palette, tui.app
+    Affects: tui.main_screen.MainScreen.commands, tui.detail.commands_for, tui.app
     How: one engagement in each state.
     """
     core.statuses = [status]
@@ -2523,7 +2527,7 @@ def test_palette_follows_the_build_and_the_filter(core, builder):
     """During a build it can be cancelled from the palette, but not started again.
 
     Case: a second build starts, or `Remove the filter` appears without one.
-    Affects: tui.main_screen.MainScreen.commands
+    Affects: tui.build.BuildPanel.commands, tui.tables
     How: a build under way and a filter without matches; then it is cancelled.
     """
 
@@ -2551,7 +2555,7 @@ def test_only_the_container_is_deleted(core, accepted):
     """The palette deletes the container after asking, and never the data.
 
     Case: the data is deleted with the container, or without asking.
-    Affects: tui.main_screen.MainScreen.action_delete_container
+    Affects: tui.flows.Flows.delete_container, tui.detail.commands_for
     How: the command, and then its button or Esc.
     """
 

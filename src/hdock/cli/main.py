@@ -10,7 +10,7 @@ import typer
 import hdock
 from hdock.cli import cleanup, daily, preparation, scope
 from hdock.constants import APP_NAME
-from hdock.core.errors import HdockError
+from hdock.core.errors import HdockError, unexpected
 
 app = typer.Typer(
     help="Containerized environments for security engagements.",
@@ -29,8 +29,9 @@ def main() -> None:
         _fail(str(error), error.exit_code)
     except Exception as error:
         _fail(
-            "Unexpected error: {!r}\nTo see the details, run the command again as: "
-            "{} --debug …".format(error, APP_NAME),
+            "{}\nTo see the details, run the command again as: {} --debug …".format(
+                unexpected(error), APP_NAME
+            ),
             HdockError.exit_code,
         )
 

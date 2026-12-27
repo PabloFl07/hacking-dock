@@ -38,7 +38,7 @@ def test_shell_from_the_tui(tui):
     """The shell opens from the TUI, and on closing it the TUI comes back with its new size.
 
     Case: Textual keeps the keyboard, or after the shell the screen stays blank or cut.
-    Affects: tui.main_screen, core.engagements.open_shell
+    Affects: tui.terminal.open_shell, core.engagements.open_shell
     How: Enter, two commands, one of them the size seen inside, with a change of the window
         in between; then a stop and `q` twice.
     """

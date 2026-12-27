@@ -132,6 +132,12 @@ hdock scope acme-web --reason "The client adds a server"
 - **The copy is in memory**, in `$XDG_RUNTIME_DIR`, and is deleted when you finish. Your editor may keep its own copies somewhere else, such as undo history or swap files.
 - Like the other logs, these can be changed from inside the container.
 
+**An application** (`type: app`) can be a URL or any other name:
+
+- A URL needs its scheme, such as `https://www.example.com/panel`. It is compared with the domains, addresses and ranges: excluding `www.example.com` also excludes its URLs.
+- Excluding a URL excludes what hangs from it: `/admin` includes `/admin/users`, but not `/administrator`. `http` and `https` are different, and so is each port.
+- Any other name, such as `com.example.app`, is only compared with others that are the same. That includes a domain on its own: for `www.example.com`, use `type: domain`.
+
 ### Open a shell
 
 ```bash
@@ -264,6 +270,8 @@ jq -r 'select(.event == "start") | .ts + "  " + .cmd' logs/history/commands.json
 - **It does not store the output** of the commands. If you need it, redirect it to `evidence/`.
 - **It can be modified**: inside you are root, so it does not prove that nobody has tampered with it.
 - Inside `tmux` it does log the commands, but with a different session identifier.
+
+If `logs/` or something in it is deleted, the next command that logs anything creates it again, warns you and notes down `logs_restored` in `management.log`. What was there is lost. Without the record of the scope, `start` and `shell` ask you for a reason again.
 
 If you see `LOG NOT AVAILABLE`, the log could not be written. Check that `logs/history/` exists and that there is disk space left.
 

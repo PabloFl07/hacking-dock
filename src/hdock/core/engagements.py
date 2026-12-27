@@ -28,7 +28,7 @@ _MARKER_VERSION = 1
 _NETWORK = "pasta"
 _DEFAULT_TERMINAL = "xterm-256color"
 # In order: each directory comes after the one that contains it.
-_DIRECTORIES = ("notes", "notes/findings", "evidence", "logs", "logs/history", "logs/scope")
+_DIRECTORIES = ("notes", "notes/findings", "evidence", *journal.DIRECTORIES)
 _STOPPED_STATES = frozenset({"configured", "created", "exited", "stopped"})
 
 
@@ -75,6 +75,14 @@ class ActionResult:
 
 
 @dataclass(frozen=True)
+class ShellResult:
+    """`running` is False if the container is no longer running when the shell ends."""
+
+    running: bool
+    warning: str | None = None
+
+
+@dataclass(frozen=True)
 class Validation:
     """What the files of an engagement say, and everything that is wrong in them.
 
@@ -104,23 +112,27 @@ class Validation:
 
 @dataclass(frozen=True)
 class ScopeStatus:
-    """What `scope.yaml` says. `change` is None if it is the version recorded last."""
+    """What `scope.yaml` says. `change` is None if it is the version recorded last.
+
+    `warning` is about recording it, not about what it says.
+    """
 
     file: Path
     audit: bool
     checked: Checked
     change: Change | None
+    warning: str | None = None
 
 
 class UnrecordedScopeError(HdockError):
-    """The scope was changed by hand after the first start, and nobody has said why."""
+    """The scope is not the one recorded last, or none is, and nobody has said why."""
 
     def __init__(self, engagement_id: str, change: Change) -> None:
         super().__init__(
-            "The scope of {1} was changed by hand, and the change is not recorded.\n"
+            "{1}: {2}.\n"
             "See it with:\n  {0} scope {1}\n"
-            'Then say why it changed, with:\n  {0} scope {1} --reason "…"'.format(
-                constants.APP_NAME, engagement_id
+            'Then record it, saying why, with:\n  {0} scope {1} --reason "…"'.format(
+                constants.APP_NAME, engagement_id, change.description
             )
         )
         self.change = change
@@ -336,8 +348,9 @@ def record_scope(
     reason = (reason or "").strip() or None
     if reason is None and change.needs_reason:
         raise UsageError("Say why the scope changed: the reason cannot be empty.")
+    lost = journal.restore(status.file.parent)
     _record_scope(status.file.parent, change, reason)
-    return status
+    return replace(status, warning=lost)
 
 
 def _record_scope(workspace: Path, change: Change, reason: str | None) -> None:
@@ -348,7 +361,8 @@ def _record_scope(workspace: Path, change: Change, reason: str | None) -> None:
 def start(engagement_id: str) -> ActionResult:
     """Starts the container, if both files of the engagement are complete and valid.
 
-    Raises `UnrecordedScopeError` if the scope was changed by hand since it was last recorded.
+    Raises `UnrecordedScopeError` if the scope was changed by hand since it was last recorded, or
+    if the log has no version of it.
     Before the first start there is nothing to explain, and it is recorded without a reason.
     Outside the dates of the engagement it only warns.
     """
@@ -376,15 +390,23 @@ def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
         )
     _check_mount(found.container, found.path)
     change = scope_versions.find_change(found.path, validation.scope_content)
+    if change is not None and change.needs_reason:
+        raise UnrecordedScopeError(engagement_id, change)
+    # Even if there is nothing to log here: the shell needs its directory.
+    lost = journal.restore(found.path)
     if change is not None:
-        if change.needs_reason:
-            raise UnrecordedScopeError(engagement_id, change)
         _record_scope(found.path, change, None)
     warning, detail = _check_dates(validation.engagement)
+    warning = _joined(warning, lost)
     if found.container.state == "running":
         return ActionResult(changed=False, warning=warning), detail
-    result = _perform(found, "start", podman.start_container, detail)
-    return replace(result, warning=warning), detail
+    try:
+        result = _perform(found, "start", podman.start_container, detail)
+    except PodmanError as error:
+        if lost is None:
+            raise
+        raise PodmanError("{}\n{}".format(error, lost)) from error
+    return replace(result, warning=_joined(warning, result.warning)), detail
 
 
 def _check_dates(engagement: Engagement) -> tuple[str | None, dict[str, Any]]:
@@ -430,12 +452,11 @@ def open_shell(
     terminal: str,
     color_support: str,
     on_ready: Callable[[ActionResult], None],
-) -> bool:
+) -> ShellResult:
     """Opens zsh in the user's terminal and waits for it to finish.
 
     `terminal` and `color_support` are the host's `TERM` and `COLORTERM`, empty if not set.
-    `on_ready` is called before opening it, with the result of starting the container. Returns
-    False if the container is no longer running at the end.
+    `on_ready` is called before opening it, with the result of starting the container.
     """
     result, dates = _start(engagement_id)
     on_ready(result)
@@ -459,10 +480,11 @@ def open_shell(
             "The shell was not opened, because it would not be logged.\n" + str(error)
         ) from error
     podman.open_shell(container.id, environment)
-    _record_done(workspace, "shell_close", detail)
+    lost = _record_done(workspace, "shell_close", detail)
 
     container = _find_container(engagement_id)
-    return container is not None and container.state == "running"
+    running = container is not None and container.state == "running"
+    return ShellResult(running, warning=lost)
 
 
 def _new_session() -> str:
@@ -558,6 +580,8 @@ def _fill_workspace(directory: Path, engagement: Engagement, scope_content: byte
     if scope_content is not None:
         (directory / scope.FILE_NAME).write_bytes(scope_content)
     metadata.write(directory, engagement)
+    # From now on, if it is missing, it was deleted.
+    (directory / journal.MANAGEMENT_LOG).touch()
     return scope_versions.keep(directory, documents.read_bytes(directory / scope.FILE_NAME))
 
 
@@ -796,26 +820,39 @@ def _perform(
         if found.marker is not None or found.foreign is not None:
             reason = "The directory {} is not the container's".format(found.path)
         return ActionResult(changed=True, warning="{}: the action is not logged.".format(reason))
-    _record_done(found.path, action, detail or {})
-    return ActionResult(changed=True)
+    return ActionResult(changed=True, warning=_record_done(found.path, action, detail or {}))
 
 
-def _record_done(workspace: Path, action: str, detail: dict[str, Any]) -> None:
+def _joined(*warnings: str | None) -> str | None:
+    found = [warning for warning in warnings if warning is not None]
+    if not found:
+        return None
+    return "\n".join(found)
+
+
+def _record_done(workspace: Path, action: str, detail: dict[str, Any]) -> str | None:
+    """Returns a warning if part of the logs was missing."""
     try:
+        lost = journal.restore(workspace)
         journal.record(workspace, action, "ok", detail)
     except JournalError as error:
         raise JournalError(
             "The action {} was done, but it was not logged.\n{}".format(action, error)
         ) from error
+    return lost
 
 
 def _record_failed(workspace: Path, action: str, failure: PodmanError) -> None:
+    """Raises `PodmanError` if there is something to add to the failure."""
     try:
+        lost = journal.restore(workspace)
         journal.record(workspace, action, "error", {"error": str(failure)})
     except JournalError as error:
         raise PodmanError(
             "{}\nIn addition, the failure was not logged: {}".format(failure, error)
         ) from failure
+    if lost is not None:
+        raise PodmanError("{}\n{}".format(failure, lost)) from failure
 
 
 def _field(table: Any, key: str, expected: type) -> Any:

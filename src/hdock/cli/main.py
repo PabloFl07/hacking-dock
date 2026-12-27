@@ -350,16 +350,18 @@ def shell(engagement_id: EngagementId) -> None:
     """
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise UsageError("The shell needs an interactive terminal, without redirections.")
-    running = _explaining_scope(
+    result = _explaining_scope(
         engagement_id,
         lambda: engagements.open_shell(
             engagement_id,
             os.environ.get("TERM", ""),
             os.environ.get("COLORTERM", ""),
-            lambda result: _show_ready(engagement_id, result),
+            lambda ready: _show_ready(engagement_id, ready),
         ),
     )
-    if running:
+    if result.warning is not None:
+        _warn(result.warning)
+    if result.running:
         typer.echo(
             "Shell closed. The container of {0} is still running.\n"
             "To stop it, and close all its shells: {1} stop {0}".format(engagement_id, APP_NAME)
@@ -565,17 +567,19 @@ def prune() -> None:
 
 
 def _explaining_scope[Result](engagement_id: str, operation: Callable[[], Result]) -> Result:
-    """If the scope was changed by hand, asks why, records it and goes on."""
+    """If the scope is not recorded, asks for a reason, records it and goes on."""
     try:
         return operation()
     except UnrecordedScopeError as error:
         if not sys.stdin.isatty():
             raise
         change = error.change
-    _warn("the scope was changed by hand, and the change is not recorded.")
+    _warn(change.description + ".")
     _show_change(change)
     reason = _ask_reason()
-    engagements.record_scope(engagement_id, reason, expected=change.sha256)
+    status = engagements.record_scope(engagement_id, reason, expected=change.sha256)
+    if status.warning is not None:
+        _warn(status.warning)
     return operation()
 
 
@@ -589,7 +593,7 @@ def _show_scope(engagement_id: str) -> None:
         _warn("{}.".format(warning))
     if status.change is not None:
         if status.change.needs_reason:
-            _warn("this version is not recorded. Say why it changed, with --reason.")
+            _warn("{}. Record it with --reason.".format(status.change.description))
             _show_change(status.change)
         else:
             # Without the differences: they would be the whole template.
@@ -611,6 +615,8 @@ def _record_scope(engagement_id: str, reason: str) -> None:
         return
     _show_change(status.change)
     typer.echo("{}: scope recorded".format(engagement_id))
+    if status.warning is not None:
+        _warn(status.warning)
     _warn_missing(status.checked.report.problems)
 
 
@@ -636,8 +642,10 @@ def _edit_scope(engagement_id: str, reason: str | None) -> None:
         reason = (reason or "").strip()
         if change is not None and change.needs_reason and not reason:
             reason = _ask_reason()
-        draft.save(checked.content, change, reason or None)
+        warning = draft.save(checked.content, change, reason or None)
     typer.echo("{}: scope saved".format(engagement_id))
+    if warning is not None:
+        _warn(warning)
 
 
 def _edit_until_valid(draft: Draft) -> Checked:
@@ -664,7 +672,7 @@ def _go_back_to_editor() -> bool:
 
 
 def _ask_reason() -> str:
-    reason = _ask("Why did it change? Leave it empty to cancel:").strip()
+    reason = _ask("What is the reason? Leave it empty to cancel:").strip()
     if not reason:
         _cancel("nothing was changed or started")
     return reason
@@ -676,7 +684,9 @@ def _cancel(consequence: str) -> NoReturn:
 
 
 def _show_change(change: Change) -> None:
-    if change.before is None:
+    if change.previous is None:
+        typer.echo("This is the scope now:", err=True)
+    elif change.before is None:
         text = "There is no copy of the previous version to compare it with. This is all of it:"
         typer.echo(text, err=True)
     for line in change.lines:

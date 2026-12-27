@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from hdock.constants import APP_NAME
-from hdock.core import documents, engagements, host, paths, scope, scope_versions
+from hdock.core import documents, engagements, host, journal, paths, scope, scope_versions
 from hdock.core.errors import HdockError, JournalError
 from hdock.core.scope import Checked
 from hdock.core.scope_versions import Change
@@ -37,16 +37,20 @@ class Draft:
         """Whether it is different from the file."""
         return content != self._original
 
-    def save(self, content: bytes, change: Change | None, reason: str | None) -> None:
-        """Replaces the file and records it. Without `change`, that version already was."""
+    def save(self, content: bytes, change: Change | None, reason: str | None) -> str | None:
+        """Replaces the file and records it. Without `change`, that version already was.
+
+        Returns a warning if part of the logs was missing.
+        """
         workspace = self._target.parent
         if documents.read_bytes(self._target) != self._original:
             raise HdockError("{} was changed meanwhile, so nothing was saved.".format(self._target))
-        if change is not None:
-            scope_versions.keep(workspace, content)
-        documents.write_bytes(self._target, content)
         if change is None:
-            return
+            documents.write_bytes(self._target, content)
+            return None
+        lost = journal.restore(workspace)
+        scope_versions.keep(workspace, content)
+        documents.write_bytes(self._target, content)
         # Last: if it fails, the next start notices that the file is not the recorded version.
         try:
             scope_versions.record(workspace, change.previous, change.sha256, reason)
@@ -55,6 +59,7 @@ class Draft:
                 "The scope was saved, but it was not logged. You will be asked about it on "
                 "starting.\n" + str(error)
             ) from error
+        return lost
 
 
 @contextmanager

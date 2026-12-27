@@ -21,6 +21,10 @@ def recorded(workspace, content):
     scope_versions.record(workspace, None, scope_versions.keep(workspace, content), None)
 
 
+def restored(*missing):
+    return {"action": "logs_restored", "result": "ok", "detail": {"missing": list(missing)}}
+
+
 def write_log(workspace, *entries):
     """Adds lines as the container could: anything."""
     with (workspace / "logs/management.log").open("a", encoding="utf-8") as log:
@@ -52,6 +56,9 @@ def test_change_says_what_was_there_before(workspace):
         ([{"action": "stop", "result": "ok"}], False),
         ([{"action": "start", "result": "error"}], False),
         ([{"action": "start", "result": "ok"}], True),
+        ([{"action": "logs_restored", "result": "ok"}], False),
+        ([restored("logs/history")], False),
+        ([restored("logs", "logs/management.log")], True),
     ],
 )
 def test_reason_is_needed_from_the_first_start(workspace, entries, needed):
@@ -59,7 +66,8 @@ def test_reason_is_needed_from_the_first_start(workspace, entries, needed):
 
     Case: a reason is asked for filling in the template, or never.
     Affects: core.scope_versions.find_change
-    How: a recorded version, and then nothing, a stop, a failed start and a start.
+    How: a recorded version, and then nothing, a stop, a failed start and a start. Also logs
+        that were deleted: without the previous lines, it may have been started.
     """
     recorded(workspace, OLD)
     write_log(workspace, *entries)

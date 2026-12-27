@@ -170,6 +170,26 @@ def test_closing_the_window_leaves_no_processes(real):
     assert read_commands(workspace)[-1]["cmd"] == "sleep 32.72"
 
 
+def test_logs_deleted_inside_are_created_again(real):
+    """After deleting the logs from inside, the user is told, and commands are logged again.
+
+    Case: the new directories cannot be written from the container, and nothing else is logged.
+    Affects: core.journal.restore, core.engagements.open_shell, resources/shell/logging.zsh
+    How: `rm -rf` in a shell that is then closed; another shell, once the scope is recorded.
+    """
+    workspace = real.create("lab-one")
+    shell = real.shell("lab-one")
+    shell.run("true")
+    shell.send("rm -rf /workspace/logs\r")
+    wait_until(lambda: not (workspace / "logs").exists(), "the logs to be deleted")
+    shell.send("exit\r")
+    assert shell.wait() == 0
+    assert "part of the logs was missing" in shell.text
+    assert read_actions(workspace) == ["logs_restored", "shell_close"]
+    assert real.run("scope", "lab-one", "--reason", "The logs were deleted").returncode == 0
+    assert real.shell("lab-one").run("true") == 0
+
+
 def test_podman_keys_do_not_close_the_shell(real):
     """Ctrl+P and Ctrl+Q reach zsh.
 
@@ -201,7 +221,7 @@ def test_scope_changes_in_a_real_terminal(real, tmp_path):
     with file.open("a", encoding="utf-8") as scope:
         scope.write("# By hand\n")
     start = real.terminal("start", "lab-one")
-    start.expect("Why did it change")
+    start.expect("What is the reason")
     assert "+# By hand" in start.text
     start.send("Agreed\r")
     assert start.wait() == 0

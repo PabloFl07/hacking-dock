@@ -48,17 +48,44 @@ def replace(workspace: Path, name: str, content: bytes) -> None:
 
 
 def read(workspace: Path, name: str, max_size: int) -> bytes | None:
-    """The contents of a file. None if it is missing, but not if its directory is."""
+    """The contents of a file. None if it is missing, or its directory is."""
     path = PurePath(name)
-    with _errors(workspace / path), _directory(workspace, path.parent) as directory:
+    with _errors(workspace / path):
         try:
-            with _regular(directory, path.name, os.O_RDONLY) as descriptor:
+            with (
+                _directory(workspace, path.parent) as directory,
+                _regular(directory, path.name, os.O_RDONLY) as descriptor,
+            ):
                 if os.fstat(descriptor).st_size > max_size:
                     raise HdockError("{} is too large".format(workspace / path))
                 with os.fdopen(descriptor, "rb", closefd=False) as source:
                     return source.read(max_size)
         except FileNotFoundError:
             return None
+
+
+def exists(workspace: Path, name: str) -> bool:
+    """Whether there is anything with that name, even a link. Its directory has to exist."""
+    path = PurePath(name)
+    with _errors(workspace / path), _directory(workspace, path.parent) as directory:
+        try:
+            os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+    return True
+
+
+def make_directory(workspace: Path, name: str) -> bool:
+    """Creates a directory if it is missing, and returns whether it was.
+
+    Raises `HdockError` if there is something else with its name.
+    """
+    path = PurePath(name)
+    with _errors(workspace / path):
+        with _directory(workspace, path.parent) as directory:
+            created = _make_directory(directory, path.name)
+        with _directory(workspace, path):
+            return created
 
 
 @contextmanager
@@ -94,11 +121,12 @@ def _directory(workspace: Path, path: PurePath, create: bool = False) -> Iterato
         os.close(descriptor)
 
 
-def _make_directory(parent: int, name: str) -> None:
+def _make_directory(parent: int, name: str) -> bool:
     try:
         os.mkdir(name, 0o700, dir_fd=parent)
     except FileExistsError:
-        return
+        return False
+    return True
 
 
 @contextmanager

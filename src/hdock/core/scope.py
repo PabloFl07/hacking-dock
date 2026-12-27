@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from hdock.core import documents, paths
+from hdock.core import documents, paths, urls
 from hdock.core.documents import Report, Table, shown
 from hdock.core.errors import HdockError
 
@@ -213,7 +213,51 @@ def _why_invalid(kind: TargetType, value: str) -> str | None:
         return _why_invalid_range(value)
     if kind == TargetType.DOMAIN and _domain(value) is None:
         return "is not a domain name. For a URL, the type is app"
+    if kind == TargetType.APP:
+        return _why_invalid_app(value)
     return None
+
+
+def _why_invalid_app(value: str) -> str | None:
+    """Any text will do, unless it is an address that would not be compared with the others."""
+    if urls.is_url(value):
+        url = urls.parse(value)
+        if url is None or _host(url) is None:
+            return "is not a URL such as https://www.example.com/panel"
+        return None
+    if _is_address(value.strip()):
+        return "is an address. Its type is ip, or cidr for a range"
+    found = urls.split_address(value)
+    if found is None:
+        return None
+    host, has_port, has_path = found
+    # A name without a dot and with a path may be two names, such as CRM/ERP.
+    is_whole = is_ip(host) or "." in host
+    is_host = is_ip(host) or _domain(host) is not None
+    if is_host and (has_port or (has_path and is_whole)):
+        return "has no scheme. Write it whole, such as https://www.example.com/panel"
+    return None
+
+
+def _is_address(value: str) -> bool:
+    try:
+        ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        return is_ip(value)
+    return True
+
+
+def _host(url: urls.Url) -> Target | None:
+    """What the URL points to, as a target. None if it is neither an address nor a domain.
+
+    `*.` is not accepted: that URL and another one could share only a part.
+    """
+    if is_ip(url.host):
+        return Target(TargetType.IP, url.host)
+    name = _domain(url.host)
+    if name is None or name.startswith(_ANY_SUBDOMAIN):
+        return None
+    return Target(TargetType.DOMAIN, url.host)
 
 
 def _why_invalid_range(value: str) -> str | None:
@@ -272,8 +316,16 @@ def _check_exclusions(
 def _contains(outer: Target, inner: Target) -> bool:
     """Whether everything in `inner` is also in `outer`.
 
-    Two ranges cannot overlap in any other way: one is always inside the other.
+    Two ranges cannot overlap in any other way: one is always inside the other. Neither can two
+    URLs.
     """
+    if outer.type == TargetType.APP:
+        return inner.type == TargetType.APP and _app_contains(outer, inner)
+    if inner.type == TargetType.APP:
+        url = urls.parse(inner.value)
+        if url is None:
+            return False
+        inner = _host(url)
     outer_network = _network(outer)
     inner_network = _network(inner)
     if outer_network is not None and inner_network is not None:
@@ -291,6 +343,14 @@ def _contains(outer: Target, inner: Target) -> bool:
     if parent == outer_name:
         return False
     return inner_name.removeprefix(_ANY_SUBDOMAIN).endswith("." + parent)
+
+
+def _app_contains(outer: Target, inner: Target) -> bool:
+    outer_url = urls.parse(outer.value)
+    inner_url = urls.parse(inner.value)
+    if outer_url is None or inner_url is None:
+        return outer.value == inner.value
+    return outer_url.covers(inner_url) and _contains(_host(outer_url), _host(inner_url))
 
 
 def _network(target: Target) -> _Network | None:

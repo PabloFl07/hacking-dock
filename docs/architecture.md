@@ -80,6 +80,7 @@ src/hdock/
 │   ├── process.py     # runs external programs
 │   ├── paths.py       # paths and configuration
 │   ├── journal.py     # management logs
+│   ├── urls.py        # what a URL of the scope reaches
 │   └── errors.py      # errors and exit codes
 └── resources/         # Containerfile, tool lists, shell and workspace template
 ```
@@ -89,9 +90,10 @@ flowchart TD
     cli --> engagements & workspaces & images & host & scope_draft
     tui --> engagements & workspaces & images & tools
     workspaces --> engagements & journal
-    scope_draft --> engagements & scope_versions & host
+    scope_draft --> engagements & scope_versions & host & journal
     engagements --> images & podman & journal & metadata & scope & scope_versions
     metadata & scope --> documents
+    scope --> urls
     scope_versions --> journal & documents & confined
     journal --> confined
     images --> tools & podman
@@ -197,6 +199,8 @@ The command log uses zsh's `preexec` and `precmd` hooks:
 - `hdock` generates the session identifier and records it in `management.log`. That is how the two logs are linked.
 
 Nothing in `logs/` is reached through a link: from the container, `logs/` could be changed for one to a directory of the user's. `confined.py` opens each directory from the previous one, and an action that finds a link fails.
+
+If part of `logs/` is missing, `journal.restore` creates it again before the next action is logged, and records `logs_restored` with what was missing. `create` leaves everything there, so whatever is missing was deleted. A log that was emptied or cut is not noticed. Reading never creates anything.
 
 Each line of `management.log` has the operator and the version of `hdock`.
 

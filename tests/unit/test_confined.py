@@ -11,6 +11,8 @@ ACTIONS = {
     "append": lambda workspace: confined.append(workspace, "logs/scope/file", b"new"),
     "replace": lambda workspace: confined.replace(workspace, "logs/scope/file", b"new"),
     "read": lambda workspace: confined.read(workspace, "logs/scope/file", 100),
+    "exists": lambda workspace: confined.exists(workspace, "logs/scope/file"),
+    "make_directory": lambda workspace: confined.make_directory(workspace, "logs/scope"),
 }
 
 
@@ -29,7 +31,7 @@ def test_directory_changed_for_a_link_is_not_followed(workspace, action, level):
     """With a link instead of a directory, nothing outside is read or written.
 
     Case: from the container, `logs` is linked to a directory of the user's, and hdock writes in it.
-    Affects: core.confined.append, core.confined.replace, core.confined.read
+    Affects: core.confined
     How: each directory changed for a link to another with the same files; the error names it.
     """
     outside = workspace.parent / "outside"

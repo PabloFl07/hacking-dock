@@ -124,7 +124,12 @@ def test_unrecorded_creation_is_kept_and_reported(cli, podman, image, workspaces
     How: while Podman creates the container, management.log becomes a directory.
     """
     log = workspaces / "lab-one/logs/management.log"
-    podman.before["create"] = log.mkdir
+
+    def break_log():
+        log.unlink()
+        log.mkdir()
+
+    podman.before["create"] = break_log
     result = cli("create", "lab-one", "--modes", "light")
     assert result.code == 1
     assert "it was not logged" in result.err

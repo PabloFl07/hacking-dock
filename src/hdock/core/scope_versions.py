@@ -34,6 +34,13 @@ class Change:
     needs_reason: bool
 
     @property
+    def description(self) -> str:
+        """What has happened, to say it before asking for the reason."""
+        if self.previous is None:
+            return "no version of the scope is recorded: the log was deleted or damaged"
+        return "the scope was changed by hand, and the change is not recorded"
+
+    @property
     def lines(self) -> tuple[str, ...]:
         """The differences, or the whole scope without a copy to compare it with. Safe to show."""
         current = _lines(self.content)
@@ -54,6 +61,9 @@ def find_change(workspace: Path, content: bytes) -> Change | None:
             started = True
         elif entry.get("action") == "scope":
             previous = _recorded(entry) or previous
+        elif entry.get("action") == journal.RESTORED and _lost_log(entry):
+            # It may have been started before: the log can no longer tell.
+            started = True
     digest = _digest(content)
     if previous == digest:
         return None
@@ -85,6 +95,15 @@ def _recorded(entry: dict[str, Any]) -> str | None:
     if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
         return None
     return digest
+
+
+def _lost_log(entry: dict[str, Any]) -> bool:
+    """Whether the lines before that one are gone, and not only other files."""
+    detail = entry.get("detail")
+    if not isinstance(detail, dict):
+        return False
+    missing = detail.get("missing")
+    return isinstance(missing, list) and journal.MANAGEMENT_LOG in missing
 
 
 def _copy(workspace: Path, digest: str) -> bytes | None:

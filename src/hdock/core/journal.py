@@ -4,18 +4,23 @@ import json
 import os
 from datetime import datetime
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import hdock
 from hdock.core import confined, paths
 from hdock.core.errors import HdockError, JournalError
 
-ACTIONS = frozenset({"create", "start", "stop", "shell_open", "shell_close", "rm", "scope"})
+RESTORED = "logs_restored"
+ACTIONS = frozenset(
+    {"create", "start", "stop", "shell_open", "shell_close", "rm", "scope", RESTORED}
+)
 RESULTS = frozenset({"ok", "error"})
 WORKSPACE_ACTIONS = frozenset({"archive", "delete"})
 
-_MANAGEMENT_LOG = "logs/management.log"
+# In order: each directory comes after the one that contains it.
+DIRECTORIES = ("logs", "logs/history", "logs/scope")
+MANAGEMENT_LOG = "logs/management.log"
 # Hundreds of thousands of actions: it only avoids filling the memory.
 _MAX_SIZE = 100_000_000
 
@@ -30,20 +35,46 @@ def record(workspace: Path, action: str, result: str, detail: dict[str, Any]) ->
     fields = {"operator": paths.operator(), "version": hdock.version(), "detail": detail}
     line = _line(action, result, fields)
     try:
-        confined.append(workspace, _MANAGEMENT_LOG, line)
+        confined.append(workspace, MANAGEMENT_LOG, line)
     except HdockError as error:
         raise JournalError(
-            "Cannot write to the log {}. {}".format(workspace / _MANAGEMENT_LOG, error)
+            "Cannot write to the log {}. {}".format(workspace / MANAGEMENT_LOG, error)
         ) from error
 
 
-def entries(workspace: Path) -> list[dict[str, Any]]:
-    """The lines of `logs/management.log`, without those that cannot be understood."""
+def restore(workspace: Path) -> str | None:
+    """Creates again what is missing in `logs/`, and records it before anything else.
+
+    From the container, everything there can be deleted. Returns a warning for the user, or None
+    if nothing was missing. A log that was emptied or cut is not noticed.
+    """
     try:
-        content = confined.read(workspace, _MANAGEMENT_LOG, _MAX_SIZE)
+        missing = [name for name in DIRECTORIES if confined.make_directory(workspace, name)]
+        if not confined.exists(workspace, MANAGEMENT_LOG):
+            missing.append(MANAGEMENT_LOG)
+    except HdockError as error:
+        raise JournalError("Cannot use the logs. {}".format(error)) from error
+    if not missing:
+        return None
+    record(workspace, RESTORED, "ok", {"missing": missing})
+    # Without what was inside another one that is already there.
+    outermost = [name for name in missing if str(PurePath(name).parent) not in missing]
+    return (
+        "{}: part of the logs was missing and is created again, but what it held is lost: "
+        "{}.".format(workspace.name, ", ".join(outermost))
+    )
+
+
+def entries(workspace: Path) -> list[dict[str, Any]]:
+    """The lines of `logs/management.log`, without those that cannot be understood.
+
+    Empty if the log is missing: reading it does not create it.
+    """
+    try:
+        content = confined.read(workspace, MANAGEMENT_LOG, _MAX_SIZE)
     except HdockError as error:
         raise JournalError(
-            "Cannot read the log {}. {}".format(workspace / _MANAGEMENT_LOG, error)
+            "Cannot read the log {}. {}".format(workspace / MANAGEMENT_LOG, error)
         ) from error
     found = []
     for line in (content or b"").splitlines():

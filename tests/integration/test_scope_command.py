@@ -379,7 +379,7 @@ def test_incomplete_audit_can_be_saved(cli, image, workspaces, editor):
     result = cli("scope", "acme-web", "--edit", answers="y\n", terminal=True)
     assert result.code == 0
     assert "window.days is required" in result.err
-    assert "Why did it change" not in result.err
+    assert "What is the reason" not in result.err
     assert (workspaces / "acme-web/scope.yaml").read_text(encoding="utf-8") == BASE
     result = cli("start", "acme-web")
     assert result.code == 1
@@ -450,6 +450,10 @@ def test_logs_changed_for_a_link_stop_everything(cli, podman, lab, isolated_home
     assert result.code == 1
     assert str(lab / name) in result.err
     assert contents() == before
+    podman.container("lab-one")["State"] = "running"
+    result = cli("stop", "lab-one")
+    assert (result.code, contents()) == (1, before)
+    podman.container("lab-one")["State"] = "created"
     assert podman.container("lab-one")["State"] == "created"
 
 

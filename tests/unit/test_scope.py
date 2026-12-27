@@ -136,6 +136,128 @@ def test_exclusion_wins(check, wanted, excluded, outcome):
     assert fields(problems + warnings) in ([], ["targets[0]"])
 
 
+@pytest.mark.parametrize(
+    ("wanted", "excluded", "outcome"),
+    [
+        # The whole host is excluded.
+        (("app", "https://admin.example.com/panel"), ("domain", "admin.example.com"), "problem"),
+        (("app", "https://admin.example.com/panel"), ("domain", "*.example.com"), "problem"),
+        (("app", "https://example.com"), ("domain", "*.example.com"), "nothing"),
+        (("app", "https://me@admin.example.com"), ("domain", "admin.example.com"), "problem"),
+        (("app", "https://192.0.2.5:8443"), ("ip", "192.0.2.5"), "problem"),
+        (("app", "https://192.0.2.5:8443"), ("cidr", "192.0.2.0/24"), "problem"),
+        (("app", "https://[2001:db8::5]/"), ("cidr", "2001:db8::/32"), "problem"),
+        (("app", "https://192.0.2.5"), ("domain", "example.com"), "nothing"),
+        # Only a part of the host is excluded.
+        (("domain", "*.example.com"), ("app", "https://pay.example.com"), "warning"),
+        (("domain", "pay.example.com"), ("app", "https://pay.example.com/a?id=1"), "warning"),
+        (("cidr", "192.0.2.0/24"), ("app", "https://192.0.2.5"), "warning"),
+        (("domain", "other.example.com"), ("app", "https://pay.example.com"), "nothing"),
+        # The same URL, written in another way.
+        (("app", "https://app.example.com"), ("app", "HTTPS://APP.example.com:443/#x"), "problem"),
+        (
+            ("app", "https://x.example.com/%61dmin/"),
+            ("app", "https://x.example.com/admin"),
+            "problem",
+        ),
+        (("app", "https://x.example.com"), ("app", "http://x.example.com"), "nothing"),
+        (("app", "https://x.example.com"), ("app", "https://x.example.com:8443"), "nothing"),
+        # What hangs from a URL.
+        (
+            ("app", "https://x.example.com/admin/users"),
+            ("app", "https://x.example.com/admin"),
+            "problem",
+        ),
+        (
+            ("app", "https://x.example.com/a/../admin"),
+            ("app", "https://x.example.com/admin"),
+            "problem",
+        ),
+        (
+            ("app", "https://x.example.com/admin?a=1"),
+            ("app", "https://x.example.com/admin"),
+            "problem",
+        ),
+        (
+            ("app", "https://x.example.com/administrator"),
+            ("app", "https://x.example.com/admin"),
+            "nothing",
+        ),
+        (("app", "https://x.example.com/Admin"), ("app", "https://x.example.com/admin"), "nothing"),
+        (("app", "https://x.example.com/"), ("app", "https://x.example.com/admin"), "warning"),
+        (
+            ("app", "https://x.example.com/a?id=2"),
+            ("app", "https://x.example.com/a?id=1"),
+            "nothing",
+        ),
+        (("app", "https://x.example.com/a/b"), ("app", "https://x.example.com/a?id=1"), "nothing"),
+        (("app", "https://x.example.com/a"), ("app", "https://x.example.com/a?id=1"), "warning"),
+        # Any other text.
+        (("app", "Intranet CRM"), ("app", "Intranet CRM"), "problem"),
+        (("app", "Intranet CRM"), ("app", "https://x.example.com"), "nothing"),
+        (("app", "com.example.app"), ("domain", "*.example.app"), "nothing"),
+    ],
+)
+def test_exclusion_reaches_the_urls(check, wanted, excluded, outcome):
+    """A URL is compared by its host with domains and addresses, and by its path with others.
+
+    Case: `admin.example.com` is excluded and `https://admin.example.com/panel` is tested, because
+        nothing said that one was inside the other.
+    Affects: core.scope.load, core.urls
+    How: a target and an exclusion, at least one of them an app.
+    """
+    _, problems, warnings = check(targets=[target(*wanted)], excluded=[target(*excluded)])
+    assert bool(problems) == (outcome == "problem")
+    assert bool(warnings) == (outcome == "warning")
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ("admin.example.com/panel", "has no scheme"),
+        ("me@admin.example.com/panel", "has no scheme"),
+        ("admin.example.com:8443 (old)", "has no scheme"),
+        ("192.0.2.5:8443", "has no scheme"),
+        ("[2001:db8::5]/panel", "has no scheme"),
+        ("intranet:8080", "has no scheme"),
+        ("192.0.2.5", "Its type is ip"),
+        ("192.0.2.0/24", "Its type is ip"),
+        ("2001:db8::5", "Its type is ip"),
+        ("https://", "is not a URL"),
+        ("https://example.com:99999", "is not a URL"),
+        ("https://[2001:db8::5", "is not a URL"),
+        ("https://192.0.2.300", "is not a URL"),
+        ("https://*.example.com", "is not a URL"),
+        (" https://example.com", "is not a URL"),
+        ("https://example.com\\@example.org", "is not a URL"),
+        ("CRM (https://example.com)", "is not a URL"),
+    ],
+)
+def test_address_that_cannot_be_compared_is_a_problem(check, value, reason):
+    """An app that is an address, but not a whole URL, is rejected with its reason.
+
+    Case: `admin.example.com/panel` is taken as a name, and its exclusion is never applied.
+    Affects: core.scope.load, core.urls
+    How: URLs without a scheme, addresses alone and URLs without a valid host.
+    """
+    _, problems, _ = check(targets=[target("app", value)])
+    assert fields(problems) == ["targets[0].value"]
+    assert reason in str(problems[0])
+
+
+@pytest.mark.parametrize("value", ["com.example.app", "CRM interno", "CRM/ERP", "Portal: v2", "?"])
+def test_name_of_an_application_is_accepted(check, value):
+    """An app does not need to be a URL.
+
+    Case: the scope of a mobile application cannot be written.
+    Affects: core.scope.load
+    How: a package, and names with spaces and with the separators of a URL.
+    """
+    found, problems, _ = check(targets=[target("app", value)])
+    assert problems == []
+    assert found.targets[0].value == value
+
+
 def test_typo_in_a_field_is_a_problem(check):
     """An unknown field is not ignored, because it may be an exclusion.
 

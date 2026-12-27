@@ -19,7 +19,14 @@ from textual.widgets import DataTable
 import hdock.tui
 from hdock.constants import STEP_MARKER
 from hdock.core import engagements, images, tools, workspaces
-from hdock.core.engagements import ActionResult, Engagement, EngagementStatus, ForeignDir, State
+from hdock.core.engagements import (
+    ActionResult,
+    Engagement,
+    EngagementStatus,
+    ForeignDir,
+    ShellResult,
+    State,
+)
 from hdock.core.errors import HdockError, HostError, JournalError, PodmanError
 from hdock.core.images import Image
 from hdock.core.scope_versions import Change
@@ -78,6 +85,8 @@ class FakeCore:
         self.renamed = ()
         # Function that runs in place of the shell.
         self.shell = lambda: True
+        # What it warns about once the shell is closed.
+        self.shell_warning = None
         # What starting the container gave before the shell.
         self.ready = ActionResult(changed=False)
 
@@ -134,7 +143,7 @@ class FakeCore:
         self.calls.append(("shell", engagement_id, terminal, color_support))
         running = self.shell()
         self._change(engagement_id, State.RUNNING)
-        return running
+        return ShellResult(running, self.shell_warning)
 
     def _act(self, name, engagement_id, state):
         self.calls.append((name, engagement_id))
@@ -648,7 +657,7 @@ def test_error_longer_than_the_terminal_can_be_read_whole(core):
 
 @pytest.mark.parametrize("key", ["s", "enter"])
 def test_unrecorded_scope_says_what_to_run(core, key):
-    """If the scope was changed by hand, the TUI shows whole the command that records it.
+    """If the scope is not recorded, the TUI shows whole the command that records it.
 
     Case: the command is cut off at 80x24, and there is no way to go on from the TUI.
     Affects: core.engagements.UnrecordedScopeError, tui.dialogs.ErrorScreen
@@ -1075,6 +1084,23 @@ def test_shell_gets_the_terminal_and_the_tui_comes_back(core, monkeypatch):
         await terminal.press("j", "enter")
         assert core.calls == [("shell", "lab-web", "xterm-kitty", "truecolor")]
         assert re.search(r"lab-web +running", terminal.text)
+        assert "cut off" not in terminal.text
+
+    use(scenario)
+
+
+def test_warning_after_the_shell_is_shown(core):
+    """What `core` warns about when the shell closes is shown on coming back.
+
+    Case: the logs were deleted during the session, and nobody finds out.
+    Affects: tui.main_screen.MainScreen.action_shell
+    How: a shell that ends normally, with a warning.
+    """
+    core.shell_warning = "lab-demo: part of the logs was missing"
+
+    async def scenario(terminal):
+        await terminal.press("enter")
+        assert "part of the logs was missing" in terminal.text
         assert "cut off" not in terminal.text
 
     use(scenario)

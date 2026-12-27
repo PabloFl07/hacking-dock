@@ -688,18 +688,18 @@ class MainScreen(Screen[None]):
         engagement_id = self._target("shell")
         if engagement_id is None:
             return
-        running = True
+        result = None
         problem = None
         with self.app.suspend():
             # asyncio takes Ctrl+C to close the application. Here it only interrupts the shell.
             handler = signal.getsignal(signal.SIGINT)
             try:
                 signal.signal(signal.SIGINT, signal.default_int_handler)
-                running = engagements.open_shell(
+                result = engagements.open_shell(
                     engagement_id,
                     os.environ.get("TERM", ""),
                     os.environ.get("COLORTERM", ""),
-                    lambda result: _write_ready(engagement_id, result),
+                    lambda ready: _write_ready(engagement_id, ready),
                 )
             except HdockError as error:
                 problem = str(error)
@@ -714,7 +714,9 @@ class MainScreen(Screen[None]):
         if problem is not None:
             self._show_error(problem)
             return
-        if not running:
+        if result.warning is not None:
+            self._warn(result.warning)
+        if not result.running:
             self._warn(
                 "{}: the session was cut off: the container is no longer running.".format(
                     engagement_id

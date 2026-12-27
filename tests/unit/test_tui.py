@@ -875,7 +875,11 @@ def test_tui_exits_with_the_code_of_the_interface(cli, monkeypatch):
             ["Enter  Start and open", "s      Start only", "a      Archive", "d      Delete"],
             ["shell", "start", "archive"],
         ),
-        (State.NO_CONTAINER, ["a      Archive", "d      Delete"], ["archive"]),
+        (
+            State.NO_CONTAINER,
+            ["Enter  Start and open", "s      Start only", "a      Archive", "d      Delete"],
+            ["shell", "start", "archive"],
+        ),
         (State.NO_WORKSPACE, ["d      Delete the container"], []),
     ],
 )
@@ -883,7 +887,8 @@ def test_tui_exits_with_the_code_of_the_interface(cli, monkeypatch):
 def test_each_state_has_its_actions(core, state, hints, calls, size):
     """In each state only its actions are shown, and the other keys do nothing.
 
-    Case: `s` on an engagement without a container shows an error instead of doing nothing.
+    Case: `s` on an engagement that is already running does something, or an engagement without a
+        container cannot be used again.
     Affects: tui.widgets.ACTIONS, tui.main_screen
     How: every key in each state; the engagement goes back to it before the next key. `d` only
         opens a dialog, and Esc closes it.
@@ -903,6 +908,24 @@ def test_each_state_has_its_actions(core, state, hints, calls, size):
         assert sorted(call[0] for call in core.calls) == sorted(calls)
 
     core.statuses = [engagement("lab-web", state)]
+    use(scenario, size)
+
+
+@pytest.mark.parametrize("size", [WIDE, (110, 24)])
+def test_missing_container_can_be_created_again(core, size):
+    """The details say that starting it creates a container, and that the files are kept.
+
+    Case: the user believes that the engagement is lost and deletes its data.
+    Affects: tui.widgets.Detail
+    How: an engagement without a container, also in the smallest size that shows warnings.
+    """
+
+    async def scenario(terminal):
+        shown = " ".join(terminal.text.replace("│", " ").split())
+        assert "its files are kept" in shown
+        assert "with the same image" in shown
+
+    core.statuses = [engagement("lab-web", State.NO_CONTAINER)]
     use(scenario, size)
 
 
@@ -2477,7 +2500,10 @@ GENERAL = ["New engagement", "Build an image", "Filter the engagements", "Quit"]
                 "Delete only the container",
             ],
         ),
-        (engagement("lab", State.NO_CONTAINER), ["Archive to a zip", "Delete"]),
+        (
+            engagement("lab", State.NO_CONTAINER),
+            ["Start and open a shell", "Start only", "Archive to a zip", "Delete"],
+        ),
         (engagement("lab", State.NO_WORKSPACE), ["Delete the container"]),
     ],
 )

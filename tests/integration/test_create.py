@@ -81,7 +81,8 @@ def test_existing_engagement_is_never_overwritten(cli, podman, lab, workspaces, 
     result = cli("create", "lab-one", "--modes", "light")
     assert result.code == 1
     assert "already exists" in result.err
-    # Without --data, the advice would not free the name.
+    # The workspace can still be used, and without --data the name would not be free.
+    assert ("start lab-one" in result.err) == (left != "container")
     assert ("rm lab-one --data" in result.err) == (left != "container")
     assert snapshot(workspaces) == files
     assert podman.containers == containers

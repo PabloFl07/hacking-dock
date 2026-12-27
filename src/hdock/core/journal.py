@@ -13,7 +13,17 @@ from hdock.core.errors import HdockError, JournalError
 
 RESTORED = "logs_restored"
 ACTIONS = frozenset(
-    {"create", "start", "stop", "shell_open", "shell_close", "rm", "scope", RESTORED}
+    {
+        "create",
+        "recreate",
+        "start",
+        "stop",
+        "shell_open",
+        "shell_close",
+        "rm",
+        "scope",
+        RESTORED,
+    }
 )
 RESULTS = frozenset({"ok", "error"})
 WORKSPACE_ACTIONS = frozenset({"archive", "delete"})

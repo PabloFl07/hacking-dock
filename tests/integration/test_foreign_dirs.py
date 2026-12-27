@@ -285,9 +285,9 @@ def test_linked_workspace_can_be_used(cli, lab, isolated_home):
 def test_restored_archive_is_recognized(interactive, podman, lab, isolated_home):
     """A zip extracted in its place becomes a workspace again.
 
-    Case: what was archived cannot be consulted or deleted again with hdock.
-    Affects: core.workspaces.archive, core.engagements.list_all
-    How: archive and delete, extract with unzip and list.
+    Case: what was archived cannot be used, consulted or deleted again with hdock.
+    Affects: core.workspaces.archive, core.engagements.list_all, core.engagements.start
+    How: archive and delete, extract with unzip, list and start.
     """
     podman.containers.clear()
     interactive("archive", "lab-one", "--dest", str(isolated_home))
@@ -297,6 +297,8 @@ def test_restored_archive_is_recognized(interactive, podman, lab, isolated_home)
     listing = interactive("ls")
     assert "no container" in listing.out
     assert "Warning" not in listing.err
+    assert interactive("start", "lab-one").code == 0
+    assert podman.container("lab-one")["State"] == "running"
 
 
 @pytest.mark.parametrize("step", ["_fill_workspace", "_write_marker", "_create_container"])

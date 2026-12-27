@@ -2,7 +2,7 @@ import json
 import os
 
 import pytest
-from real_podman import PREFIX, podman
+from real_podman import PREFIX, podman, read_actions
 
 pytestmark = [pytest.mark.podman, pytest.mark.usefixtures("light_image")]
 
@@ -65,6 +65,30 @@ def test_removal_keeps_the_workspace(real):
     assert real.container("lab-one") is None
     assert {path for path in workspace.rglob("*")} == before
     assert (workspace / "evidence/test.txt").read_text(encoding="utf-8") == "data\n"
+
+
+def test_engagement_goes_on_without_its_container(real):
+    """After deleting the container with Podman, `shell` goes on with the same data.
+
+    Case: `podman container prune` leaves every stopped engagement useless.
+    Affects: core.engagements.open_shell, core.engagements.start, core.podman.create_container
+    How: a file and a command in a first shell, `podman rm` and another shell.
+    """
+    workspace = real.create("lab-one")
+    first = real.container("lab-one")
+    shell = real.shell("lab-one")
+    assert shell.run("echo data > /workspace/evidence/test.txt") == 0
+    shell.send("exit\r")
+    assert shell.wait() == 0
+    podman("rm", "--force", "--time", "1", PREFIX + "lab-one")
+    shell = real.shell("lab-one")
+    shell.expect("there is a new one with the same image")
+    assert shell.run("grep data /workspace/evidence/test.txt") == 0
+    second = real.container("lab-one")
+    assert second["Id"] != first["Id"]
+    assert second["Image"] == first["Image"]
+    assert second["Config"]["Labels"] == first["Config"]["Labels"]
+    assert read_actions(workspace)[-3:] == ["recreate", "start", "shell_open"]
 
 
 def test_marker_is_protected_inside_the_container(real):

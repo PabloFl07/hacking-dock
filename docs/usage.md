@@ -81,7 +81,7 @@ hdock:light-2026.12.23    light  2026-12-23 15:52  404 MB  abaec777292a
 | `--base-digest sha256:…` | Start from a specific Kali image. The packages are still today's |
 | `--cache` | Reuse earlier layers. For development only: the date in the tag is no longer the date of the packages |
 
-> **Be careful with `podman system prune -a`:** it can delete your images if they have no container. They cannot be recovered, because another build would have the packages of that day.
+> **Be careful with `podman system prune -a`:** it deletes the stopped containers and the images that are left without one. An image cannot be recovered, because another build would have the packages of that day, and without it its engagements cannot be started again. Their files are kept.
 
 ## 4. Work on an engagement
 
@@ -159,6 +159,8 @@ hdock shell lab-demo    # start it again and pick up where you left off
 
 `hdock start` starts it without opening a shell. After you restart your machine, containers show as stopped.
 
+If the container was deleted, both create another one with the same image and warn you: your files in `/workspace` are still there, but anything outside it is lost. If that image no longer exists, they refuse.
+
 ### See the existing ones
 
 ```bash
@@ -170,7 +172,7 @@ hdock ls -s     # add the size and last change of each one
 |---|---|
 | `running` | The container is running |
 | `stopped` | The container exists, but it is stopped |
-| `no container` | Only the directory is left, after `hdock rm`. You can look at it, archive it or delete it, but not start it again |
+| `no container` | Only the directory is left, after `hdock rm` or a cleanup with Podman. `hdock start` creates the container again if its image still exists |
 | `no workspace` | There is a container, but its directory is missing or the one there is not `hdock`'s. You can stop it and delete it |
 
 ### What to keep in mind inside
@@ -220,7 +222,7 @@ To look inside a zip, extract it wherever you like. If you extract it with its o
 
 ### After `hdock rm`
 
-The directory is still there and its name is still taken, but no other container can be linked to it. To continue, create another engagement, for example `lab-demo-2`, and copy what you need. To free the name, archive it or delete it.
+The directory is still there and its name is still taken. `hdock start ID` creates another container with the same image, which is also how to start from a clean one. To free the name, archive it or delete it.
 
 ## 6. Where the data is stored
 
@@ -318,8 +320,8 @@ It shows the engagements, the images and the details of the selected engagement,
 
 | Key | What it does | When |
 |---|---|---|
-| `Enter` | Opens a shell, starting the container if needed. On leaving it, you are back in the interface | `running`, `stopped` |
-| `s` | Starts the container | `stopped` |
+| `Enter` | Opens a shell, starting the container if needed. On leaving it, you are back in the interface | `running`, `stopped`, `no container` |
+| `s` | Starts the container, creating it again if it was deleted | `stopped`, `no container` |
 | `x` | Stops the container and closes its shells, without asking | `running` |
 | `a` | Archives to a zip, and offers to delete the engagement | `stopped`, `no container` |
 | `d` | Deletes the container and the data, after typing the name. If the directory is missing or is not `hdock`'s, only the container | Always |
@@ -346,7 +348,10 @@ It shows the engagements, the images and the details of the selected engagement,
 Build it with `hdock build light`.
 
 **`The workspace … already exists` when creating an engagement**
-The name is taken, perhaps by one that no longer has a container. Use another one, or free it with `hdock archive` or `hdock rm ID --data`.
+The name is taken, perhaps by one that no longer has a container. To go on with it, use `hdock start ID`. Otherwise use another name, or free it with `hdock archive` or `hdock rm ID --data`.
+
+**`… has no container, and its image no longer exists`**
+The image was deleted, and another build would not be the same. The files are still in the workspace: archive them, or copy what you need to a new engagement.
 
 **`… is not an hdock workspace`**
 The directory lacks the `.hdock` file, or the file does not match its name. If you renamed the directory, give it back its original name. If it is one of your own, move it somewhere else.
@@ -380,7 +385,7 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock images` | Lists the images |
 | `hdock create ID [--modes M] [--image I] [--description T] [--scope F]` | Creates an engagement. Needs `--modes` or `--image` |
 | `hdock create ID --type audit [--authorization F] …` | Creates an audit, asking for its data |
-| `hdock start ID` | Starts the container |
+| `hdock start ID` | Starts the container, or creates it again with the same image if it was deleted |
 | `hdock shell ID` | Opens a shell. Starts the container if needed |
 | `hdock stop ID` | Stops the container and closes its shells |
 | `hdock scope ID` | Shows the scope and checks it |

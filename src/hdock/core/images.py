@@ -104,6 +104,15 @@ def find_by_tag(tag: str) -> Image | None:
     return None
 
 
+def is_available(image_id: str) -> bool:
+    """Whether an image of hdock with that whole ID is still there, even without its tag."""
+    for entry in podman.list_images():
+        labels = entry.get("Labels") or {}
+        if labels.get(_label("managed")) == "true" and _full_id(entry) == image_id:
+            return True
+    return False
+
+
 def list_all() -> list[Image]:
     """hdock's tagged images, newest first."""
     return sorted(_list(), key=lambda image: image.built_at, reverse=True)
@@ -248,7 +257,7 @@ def _parse(entry: dict[str, Any]) -> list[Image]:
             images.append(
                 Image(
                     tag=name.removeprefix("localhost/"),
-                    id="sha256:" + entry["Id"].removeprefix("sha256:"),
+                    id=_full_id(entry),
                     modes=modes,
                     base_digest=base_digest,
                     built_at=built_at,
@@ -256,6 +265,10 @@ def _parse(entry: dict[str, Any]) -> list[Image]:
                 )
             )
     return images
+
+
+def _full_id(entry: dict[str, Any]) -> str:
+    return "sha256:" + entry["Id"].removeprefix("sha256:")
 
 
 def _names(entry: dict[str, Any]) -> list[str]:

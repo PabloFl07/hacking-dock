@@ -15,11 +15,12 @@ from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any
 
 from hdock import constants
-from hdock.core import documents, journal, metadata, paths, podman, scope, scope_versions
+from hdock.core import documents, images, journal, metadata, paths, podman, scope, scope_versions
 from hdock.core.documents import Problem
 from hdock.core.errors import HdockError, JournalError, PodmanError, UsageError
 from hdock.core.images import Image
 from hdock.core.metadata import AuditDetails, Engagement, Kind
+from hdock.core.paths import Settings
 from hdock.core.scope import Checked, Scope
 from hdock.core.scope_versions import Change
 
@@ -201,12 +202,7 @@ def create(
     the scope is an empty template.
     """
     workspace = paths.workspace_dir(engagement_id)
-    settings = paths.load_settings()
-    for directory in (settings.workspaces_dir, settings.shared_dir):
-        if "," in str(directory):
-            raise HdockError(
-                "Podman does not allow commas in the path of a mount: {}".format(directory)
-            )
+    settings = _mountable_settings()
     _check_available(engagement_id, workspace)
 
     engagement = Engagement(
@@ -361,6 +357,9 @@ def _record_scope(workspace: Path, change: Change, reason: str | None) -> None:
 def start(engagement_id: str) -> ActionResult:
     """Starts the container, if both files of the engagement are complete and valid.
 
+    If there is no container, it creates another one like the first, with the same image. Without
+    that image it raises `HdockError`.
+
     Raises `UnrecordedScopeError` if the scope was changed by hand since it was last recorded, or
     if the log has no version of it.
     Before the first start there is nothing to explain, and it is recorded without a reason.
@@ -374,21 +373,22 @@ def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
     """The result, and what the log has to say about the moment it is done."""
     found = _find(engagement_id)
     _check_workspace(found)
-    if found.container is None:
-        raise _no_container(engagement_id)
     validation = _validate(found)
     if validation.problems:
         raise HdockError(
             "{} is not ready. Fix this first:\n{}".format(engagement_id, validation.summary)
         )
-    if not found.matches:
+    if found.container is None:
+        _check_image(validation.engagement)
+    elif not found.matches:
         raise HdockError(
             "{}\nIt will not be started, to avoid working on another engagement's data. Put its "
             "original directory back at {}, or delete the container with: {} rm {}".format(
                 _mismatch(engagement_id), found.path, constants.APP_NAME, engagement_id
             )
         )
-    _check_mount(found.container, found.path)
+    else:
+        _check_mount(found.container, found.path)
     change = scope_versions.find_change(found.path, validation.scope_content)
     if change is not None and change.needs_reason:
         raise UnrecordedScopeError(engagement_id, change)
@@ -396,6 +396,9 @@ def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
     lost = journal.restore(found.path)
     if change is not None:
         _record_scope(found.path, change, None)
+    if found.container is None:
+        lost = _joined(lost, _recreate(found, validation.engagement))
+        found = _find(engagement_id)
     warning, detail = _check_dates(validation.engagement)
     warning = _joined(warning, lost)
     if found.container.state == "running":
@@ -407,6 +410,46 @@ def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
             raise
         raise PodmanError("{}\n{}".format(error, lost)) from error
     return replace(result, warning=_joined(warning, result.warning)), detail
+
+
+def _check_image(engagement: Engagement) -> None:
+    """Raises `HdockError` if a container like the first one cannot be created again."""
+    if not images.is_available(engagement.image_id):
+        raise HdockError(
+            "Engagement {} has no container, and its image no longer exists: {} ({}).\n"
+            "Without that image it cannot be used again. Its files are kept, and you can save "
+            "them with: {} archive {}".format(
+                engagement.id,
+                engagement.image_tag,
+                engagement.image_id,
+                constants.APP_NAME,
+                engagement.id,
+            )
+        )
+
+
+def _recreate(found: _Found, engagement: Engagement) -> str:
+    """Creates another container like the first one, stopped. Returns a warning for the user."""
+    settings = _mountable_settings()
+    paths.ensure_base_dirs()
+    with TemporaryDirectory(prefix=constants.APP_NAME + "-create-") as directory:
+        id_file = Path(directory) / "container-id"
+        try:
+            _create_container(engagement, found.marker, found.path, settings.shared_dir, id_file)
+        except PodmanError as error:
+            _discard_created(id_file)
+            _record_failed(found.path, "recreate", error)
+            raise
+        except BaseException:
+            _discard_created(id_file)
+            raise
+    detail = {"image": engagement.image_tag, "image_id": engagement.image_id}
+    lost = _record_done(found.path, "recreate", detail)
+    warning = (
+        "{}: it had no container, so there is a new one with the same image. What was in the "
+        "previous one outside {} is lost.".format(engagement.id, constants.WORKSPACE_TARGET)
+    )
+    return _joined(warning, lost)
 
 
 def _check_dates(engagement: Engagement) -> tuple[str | None, dict[str, Any]]:
@@ -518,9 +561,9 @@ def _check_workspace(found: _Found) -> None:
 
 def _no_container(engagement_id: str) -> HdockError:
     return HdockError(
-        "Engagement {} no longer has a container, and it cannot be created again. "
-        "Its workspace is kept. To go on, create another one with a different identifier.".format(
-            engagement_id
+        "Engagement {0} has no container, so there is nothing to stop. Its workspace is kept. "
+        "To create the container again, use: {1} start {0}".format(
+            engagement_id, constants.APP_NAME
         )
     )
 
@@ -549,8 +592,10 @@ def _check_available(engagement_id: str, workspace: Path) -> None:
                 "move it or delete it yourself.".format(workspace, constants.APP_NAME, error)
             ) from error
         raise HdockError(
-            "The workspace {} already exists. Use another identifier, or free this one with: "
-            "{} rm {} --data".format(workspace, constants.APP_NAME, engagement_id)
+            "The workspace {0} already exists. Use another identifier, or go on with this one: "
+            "{1} start {2}\nTo free its name, deleting its data: {1} rm {2} --data".format(
+                workspace, constants.APP_NAME, engagement_id
+            )
         )
     if _find_container(engagement_id) is not None:
         raise HdockError(
@@ -624,6 +669,16 @@ def _read_marker(directory: Path) -> _Marker:
     return marker
 
 
+def _mountable_settings() -> Settings:
+    settings = paths.load_settings()
+    for directory in (settings.workspaces_dir, settings.shared_dir):
+        if "," in str(directory):
+            raise HdockError(
+                "Podman does not allow commas in the path of a mount: {}".format(directory)
+            )
+    return settings
+
+
 def _create_container(
     engagement: Engagement, marker: _Marker, workspace: Path, shared_dir: Path, id_file: Path
 ) -> None:
@@ -652,13 +707,18 @@ def _create_container(
     )
 
 
+def _discard_created(id_file: Path) -> None:
+    """Deletes the container Podman was creating, if it got to do it."""
+    if id_file.exists():
+        container_id = id_file.read_text(encoding="utf-8").strip()
+        if container_id:
+            podman.remove_container(container_id)
+
+
 def _undo(temporary: Path, workspace: Path, id_file: Path) -> None:
     """Deletes only what this call to `create` has created."""
     try:
-        if id_file.exists():
-            container_id = id_file.read_text(encoding="utf-8").strip()
-            if container_id:
-                podman.remove_container(container_id)
+        _discard_created(id_file)
     finally:
         # If the temporary directory is gone, it has become the workspace.
         created = workspace

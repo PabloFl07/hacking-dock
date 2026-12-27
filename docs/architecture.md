@@ -226,6 +226,7 @@ A logging failure is never silent:
 | Operation | How |
 |---|---|
 | Create | Prepares the workspace in a temporary directory and gives it its name in one go. If it fails or you press Ctrl+C, it deletes only what that call created; the container, by the ID that Podman wrote |
+| Create the container again | `start` does it if there is none, with the ID of the image in `engagement.yaml`, which has to be one of `hdock`'s, and the `uuid` of the marker. First it checks everything that could prevent starting. If it fails or you press Ctrl+C, it deletes only the new container |
 | Archive | Writes under a provisional name, reads the zip back and compares the SHA-256 of each file. Only then does it give the zip its name |
 | Delete | First it logs it, then it deletes the container and lastly the data. Before that it renames the directory, so that an interruption does not leave an incomplete one that looks fine |
 | Build | Sets the tag at the end. A failed build leaves none |

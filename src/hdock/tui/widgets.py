@@ -24,6 +24,12 @@ STATE_STYLES = {
     State.NO_WORKSPACE: "$error",
 }
 
+_ON_STOPPED = (
+    ("Enter", "Start and open a shell", "shell"),
+    ("s", "Start only", "start"),
+    ("a", "Archive to a zip", "archive"),
+    ("d", "Delete", "delete"),
+)
 # What can be done in each state: key, text and action. Enter comes first if it applies.
 ACTIONS = {
     State.RUNNING: (
@@ -31,13 +37,8 @@ ACTIONS = {
         ("x", "Stop, closing its shells", "stop"),
         ("d", "Delete", "delete"),
     ),
-    State.STOPPED: (
-        ("Enter", "Start and open a shell", "shell"),
-        ("s", "Start only", "start"),
-        ("a", "Archive to a zip", "archive"),
-        ("d", "Delete", "delete"),
-    ),
-    State.NO_CONTAINER: (("a", "Archive to a zip", "archive"), ("d", "Delete", "delete")),
+    State.STOPPED: _ON_STOPPED,
+    State.NO_CONTAINER: _ON_STOPPED,
     State.NO_WORKSPACE: (("d", "Delete", "delete"),),
 }
 # While an action is under way, its name replaces the state.
@@ -45,8 +46,8 @@ BUSY_STYLE = "$accent"
 
 _MEASURING = "…"
 _NO_CONTAINER = (
-    "Its container cannot be created again, but its files are kept. "
-    "To go on, create an engagement with another ID."
+    "It has no container, but its files are kept. "
+    "Starting it creates a new one with the same image."
 )
 
 

@@ -54,7 +54,8 @@ def test_size_is_only_measured_when_asked(cli, podman, lab, monkeypatch):
 def test_list_suggests_prune(cli, podman, lab, count, hint):
     """`ls` reminds how many engagements no longer have a container, without cluttering the table.
 
-    Case: finished engagements pile up, or the hint ends up in a redirected file.
+    Case: finished engagements pile up, the hint ends up in a redirected file, or it only offers to
+        delete what can still be used.
     Affects: cli.ls
     How: none, one and two engagements without a container.
     """
@@ -67,6 +68,7 @@ def test_list_suggests_prune(cli, podman, lab, count, hint):
         assert result.err == ""
     else:
         assert hint in result.err
+        assert result.err.index("hdock start") < result.err.index("hdock prune")
         assert "hdock prune" in result.err
 
 

@@ -35,7 +35,6 @@ def prepare(situation, podman, workspace):
         ("stopped", "start", 0, "running"),
         ("running", "stop", 0, "exited"),
         ("running", "rm", 0, "deleted"),
-        ("no container", "start", 1, None),
         ("no container", "stop", 1, None),
         ("no container", "rm", 0, None),
         ("no workspace", "start", 1, None),

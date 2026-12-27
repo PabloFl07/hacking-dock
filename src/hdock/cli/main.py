@@ -334,6 +334,8 @@ def create(
 def start(engagement_id: EngagementId) -> None:
     """Start the container of an engagement.
 
+    If it has none, creates it again with the same image.
+
     Does not open a shell. If it was already running, does nothing.
     """
     result = _explaining_scope(engagement_id, lambda: engagements.start(engagement_id))
@@ -532,6 +534,8 @@ def rm(
     _show_result(engagement_id, result, "container deleted", "had no container already")
     if status.state != State.NO_WORKSPACE:
         typer.echo("The workspace is kept: " + str(paths.workspace_dir(engagement_id)))
+        if not status.foreign:
+            typer.echo("To use it again: {} start {}".format(APP_NAME, engagement_id))
 
 
 @app.command(rich_help_panel=_CLEANUP, epilog=_examples("prune"))
@@ -765,15 +769,16 @@ def _usage(status: EngagementStatus) -> tuple[str, str]:
 
 
 def _suggest_prune(count: int) -> None:
-    if count == 1:
-        text = "1 engagement without a container. To review it: {} prune".format(APP_NAME)
-    elif count > 1:
-        text = "{} engagements without a container. To review them: {} prune".format(
-            count, APP_NAME
-        )
-    else:
+    if count == 0:
         return
-    typer.echo(text, err=True)
+    noun = "engagements"
+    if count == 1:
+        noun = "engagement"
+    typer.echo(
+        "{0} {1} without a container. To go on with one: {2} start ID. "
+        "To review them and delete them: {2} prune".format(count, noun, APP_NAME),
+        err=True,
+    )
 
 
 def _offer_deletion_after_archive(engagement_id: str) -> bool:

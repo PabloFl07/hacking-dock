@@ -28,7 +28,7 @@ def append(workspace: Path, name: str, content: bytes) -> None:
     path = PurePath(name)
     with (
         _errors(workspace / path),
-        _directory(workspace, path.parent) as directory,
+        open_directory(workspace, path.parent) as directory,
         open_regular(path.name, os.O_WRONLY | os.O_APPEND | os.O_CREAT, directory) as descriptor,
     ):
         _write(descriptor, content)
@@ -40,7 +40,7 @@ def replace(workspace: Path, name: str, content: bytes) -> None:
     temporary = ".{}.{}".format(path.name, secrets.token_hex(4))
     with (
         _errors(workspace / path),
-        _directory(workspace, path.parent, create=True) as directory,
+        open_directory(workspace, path.parent, create=True) as directory,
     ):
         try:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -58,7 +58,7 @@ def read(workspace: Path, name: str, max_size: int) -> bytes | None:
     with _errors(workspace / path):
         try:
             with (
-                _directory(workspace, path.parent) as directory,
+                open_directory(workspace, path.parent) as directory,
                 open_regular(path.name, os.O_RDONLY, directory) as descriptor,
             ):
                 content = read_up_to(descriptor, max_size)
@@ -72,12 +72,19 @@ def read(workspace: Path, name: str, max_size: int) -> bytes | None:
 def exists(workspace: Path, name: str) -> bool:
     """Whether there is anything with that name, even a link. Its directory has to exist."""
     path = PurePath(name)
-    with _errors(workspace / path), _directory(workspace, path.parent) as directory:
+    with _errors(workspace / path), open_directory(workspace, path.parent) as directory:
         try:
             os.stat(path.name, dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             return False
     return True
+
+
+def check_directory(workspace: Path, name: str) -> None:
+    """Raises `HdockError` if it is not a directory, or there is a link on the way."""
+    path = PurePath(name)
+    with _errors(workspace / path), open_directory(workspace, path):
+        return
 
 
 def make_directory(workspace: Path, name: str) -> bool:
@@ -87,10 +94,36 @@ def make_directory(workspace: Path, name: str) -> bool:
     """
     path = PurePath(name)
     with _errors(workspace / path):
-        with _directory(workspace, path.parent) as directory:
+        with open_directory(workspace, path.parent) as directory:
             created = _make_directory(directory, path.name)
-        with _directory(workspace, path):
+        with open_directory(workspace, path):
             return created
+
+
+@contextmanager
+def open_directory(workspace: Path, path: PurePath, create: bool = False) -> Iterator[int]:
+    """The descriptor of a directory. Goes down one at a time, so as not to follow any link.
+
+    Raises `HdockError` if there is one on the way, and `OSError` for the rest. With `create`, the
+    last one can be missing.
+    """
+    # The workspace itself can be behind a link of the user's.
+    descriptor = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    walked = workspace
+    try:
+        for position, part in enumerate(path.parts, start=1):
+            walked = walked / part
+            if create and position == len(path.parts):
+                _make_directory(descriptor, part)
+            try:
+                following = os.open(part, _DIRECTORY, dir_fd=descriptor)
+            except NotADirectoryError as error:
+                raise HdockError("{} is a link, or is not a directory".format(walked)) from error
+            os.close(descriptor)
+            descriptor = following
+        yield descriptor
+    finally:
+        os.close(descriptor)
 
 
 @contextmanager
@@ -127,28 +160,6 @@ def _errors(file: Path) -> Iterator[None]:
         if error.errno == errno.ELOOP:
             reason = "it is a link, not a regular file"
         raise HdockError("{}: {}".format(file, reason)) from error
-
-
-@contextmanager
-def _directory(workspace: Path, path: PurePath, create: bool = False) -> Iterator[int]:
-    """Goes down one directory at a time. With `create`, the last one can be missing."""
-    # The workspace itself can be behind a link of the user's.
-    descriptor = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    walked = workspace
-    try:
-        for position, part in enumerate(path.parts, start=1):
-            walked = walked / part
-            if create and position == len(path.parts):
-                _make_directory(descriptor, part)
-            try:
-                following = os.open(part, _DIRECTORY, dir_fd=descriptor)
-            except NotADirectoryError as error:
-                raise HdockError("{} is a link, or is not a directory".format(walked)) from error
-            os.close(descriptor)
-            descriptor = following
-        yield descriptor
-    finally:
-        os.close(descriptor)
 
 
 def _make_directory(parent: int, name: str) -> bool:

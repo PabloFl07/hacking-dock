@@ -207,6 +207,32 @@ Button.-delete { background: $error; color: $on-selection; }
 Button:focus { text-style: bold underline; }
 Button:disabled { background: $surface-high; color: $muted; opacity: 1; text-opacity: 1; }
 
+/* Files ----------------------------------------------------------------- */
+
+FilesScreen { align: left top; background: $background; }
+#tree { height: 1fr; }
+Tree, Tree:focus {
+    background: $background;
+    background-tint: $background 0%;
+    scrollbar-size: 1 1;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-corner-color: $background;
+    scrollbar-color: $line;
+    scrollbar-color-hover: $dim;
+    scrollbar-color-active: $accent;
+}
+Tree > .tree--guides, Tree:focus > .tree--guides, Tree > .tree--guides-hover,
+Tree:focus > .tree--guides-hover, Tree > .tree--guides-selected,
+Tree:focus > .tree--guides-selected { color: $line; text-style: none; }
+Tree > .tree--highlight-line { background: $surface; }
+Tree > .tree--cursor, Tree:focus > .tree--cursor {
+    background: $selection;
+    color: $on-selection;
+    text-style: bold;
+}
+
 /* Command palette ------------------------------------------------------- */
 
 CommandPalette > Vertical { width: 76; background: $dialog; }

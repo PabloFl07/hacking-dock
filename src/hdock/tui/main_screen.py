@@ -39,6 +39,7 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("s", "start"),
         Binding("x", "stop"),
+        Binding("t", "files"),
         Binding("o", "open_folder"),
         Binding("a", "archive"),
         Binding("d", "delete"),
@@ -269,6 +270,9 @@ class MainScreen(Screen[None]):
 
     def action_shell(self) -> None:
         self._do("shell", self._flows.open_shell)
+
+    def action_files(self) -> None:
+        self._do("files", self._flows.show_files)
 
     def action_open_folder(self) -> None:
         self._do("open_folder", self._flows.open_folder)

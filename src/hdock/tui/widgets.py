@@ -47,6 +47,12 @@ def is_closing(node: DOMNode) -> bool:
     return not node.app.is_running
 
 
+def rich_style(node: DOMNode, style: str) -> str:
+    """Tables and trees take Rich text, which does not know the theme's variables."""
+    variables = node.app.theme_variables
+    return " ".join(variables.get(word.removeprefix("$"), word) for word in style.split())
+
+
 def created_text(status: EngagementStatus) -> str:
     if status.created_at is None:
         return UNKNOWN

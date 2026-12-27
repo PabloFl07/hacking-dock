@@ -30,6 +30,7 @@ async def open_palette(terminal, typed=""):
             [
                 "Open a shell",
                 "Stop, closing its shells",
+                "See its files",
                 "Open its folder",
                 "Delete",
                 "Delete only the container",
@@ -40,6 +41,7 @@ async def open_palette(terminal, typed=""):
             [
                 "Start and open a shell",
                 "Start only",
+                "See its files",
                 "Open its folder",
                 "Archive to a zip",
                 "Delete",
@@ -51,6 +53,7 @@ async def open_palette(terminal, typed=""):
             [
                 "Start and open a shell",
                 "Start only",
+                "See its files",
                 "Open its folder",
                 "Archive to a zip",
                 "Delete",

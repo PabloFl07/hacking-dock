@@ -181,7 +181,7 @@ hdock ls -s     # add the size and last change of each one
 cd "$(hdock path lab-demo)"
 ```
 
-`hdock path` shows where the files of an engagement are, and nothing else. Keep the quotes: without them, if there is an error `cd` takes you to your home directory. In the terminal interface, `o` opens the directory in your [file manager](#choose-the-file-manager).
+`hdock path` shows where the files of an engagement are, and nothing else. Keep the quotes: without them, if there is an error `cd` takes you to your home directory. In the terminal interface, `o` opens the directory in your [file manager](#choose-the-file-manager), and `t` shows [all its files](#the-files-of-an-engagement).
 
 > **Be careful with what the container writes.** File managers read the files to show previews of them. If you do not trust something, look at it from inside the container.
 
@@ -343,6 +343,7 @@ It shows the engagements, the images and the details of the selected engagement,
 | `Enter` | Opens a shell, starting the container if needed. On leaving it, you are back in the interface | `running`, `stopped`, `no container` |
 | `s` | Starts the container, creating it again if it was deleted | `stopped`, `no container` |
 | `x` | Stops the container and closes its shells, without asking | `running` |
+| `t` | Shows [its files](#the-files-of-an-engagement) as a tree | `running`, `stopped`, `no container` |
 | `o` | Opens its directory in your file manager | `running`, `stopped`, `no container` |
 | `a` | Archives to a zip, and offers to delete the engagement | `stopped`, `no container` |
 | `d` | Deletes the container and the data, after typing the name. If the directory is missing or is not `hdock`'s, only the container | Always |
@@ -362,6 +363,32 @@ It shows the engagements, the images and the details of the selected engagement,
 - **The filter** looks for the text in the ID, the description, the state and the modes, ignoring case and accents: `web`, `running`, `light`… `Enter` goes back to the list with the filter on.
 - **`Shift+P`** also has `Delete only the container`, which keeps the data like `hdock rm ID`.
 - **If you quit halfway through something**, the terminal waits for it to finish. A build is cancelled instead, after asking you.
+
+### The files of an engagement
+
+`t` shows what there is in the directory of the selected engagement, with the size of each file and when it was last changed:
+
+```
+▼ ~/.local/share/hdock/workspaces/lab-demo
+├── ▼ evidence
+│   ├── nmap.xml  12.3 KB, 3 hours ago
+│   └── ▼ shots  empty
+├── ▼ logs
+│   └── management.log  1.1 KB, 3 hours ago
+└── scope.yaml  884 B, 1 day ago
+```
+
+| Key | What it does |
+|---|---|
+| `↑` `↓`, `k` `j` | Move |
+| `Enter`, `Space` | Fold or unfold a directory |
+| `o` | Opens the selected directory in your file manager. On a file, the directory it is in |
+| `r` | Reads everything again. The tree does not refresh by itself |
+| `Esc` | Goes back |
+
+- With more than 200 items, only the first level is shown, and each directory is read when you unfold it. Of each one, the first 1000 items are shown.
+- Links are shown with their target (`name → target`), but never followed: the container could point them at any directory of yours.
+- `hdock` does not open the files themselves, because the container may have written them.
 
 ## 10. Troubleshooting
 

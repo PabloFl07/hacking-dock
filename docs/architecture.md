@@ -72,6 +72,7 @@ src/hdock/
 │   ├── build.py       # a build under way and its panel
 │   ├── flows.py       # what is done with an engagement, step by step
 │   ├── actions.py     # the actions under way and their threads
+│   ├── files_screen.py # the files of an engagement, as a tree
 │   ├── dialogs.py     # messages and questions
 │   ├── new_dialogs.py # building an image and creating an engagement
 │   ├── delete_dialogs.py # archiving and deleting
@@ -93,6 +94,7 @@ src/hdock/
 │   ├── scope_draft.py # private copy of the scope while it is edited
 │   ├── urls.py        # what a URL of the scope reaches
 │   ├── documents.py   # YAML of the workspace, read without trusting it
+│   ├── files.py       # what there is in a workspace, for the tree
 │   ├── confined.py    # files below a workspace, without following links
 │   ├── safe_text.py   # texts that cannot send codes to the terminal
 │   ├── zips.py        # writes a zip and checks it
@@ -111,7 +113,7 @@ src/hdock/
 ```mermaid
 flowchart TD
     cli --> creation & engagements & workspaces & images & host & scope_draft
-    tui --> creation & engagements & workspaces & images & tools
+    tui --> creation & engagements & workspaces & files & images & host & tools
     workspaces --> engagements & inventory & journal & zips
     scope_draft --> readiness & scope & scope_versions & documents & host & journal
     creation --> containers & markers & images & metadata & scope & scope_versions & documents & journal
@@ -121,6 +123,7 @@ flowchart TD
     containers --> markers & metadata & podman
     metadata --> scope & documents
     scope --> documents & urls
+    files --> inventory & confined
     scope_versions --> journal & confined
     documents & journal --> confined
     images --> tools & podman
@@ -228,7 +231,7 @@ The command log uses zsh's `preexec` and `precmd` hooks:
 - Each line is a single write, so two shells at once do not get mixed up.
 - `hdock` generates the session identifier and records it in `management.log`. That is how the two logs are linked.
 
-Nothing in `logs/` is reached through a link: from the container, `logs/` could be changed for one to a directory of the user's. `confined.py` opens each directory from the previous one, and an action that finds a link fails.
+Nothing in `logs/` is reached through a link: from the container, `logs/` could be changed for one to a directory of the user's. `confined.py` opens each directory from the previous one, and an action that finds a link fails. The tree of files of the TUI is read in the same way, which is why it does not use Textual's `DirectoryTree`: that one follows links. A folder is also checked right before giving it to the file manager, but the container could still change it in the moment between the two.
 
 If part of `logs/` is missing, `journal.restore` creates it again before the next action is logged, and records `logs_restored` with what was missing. `create` leaves everything there, so whatever is missing was deleted. A log that was emptied or cut is not noticed. Reading never creates anything.
 

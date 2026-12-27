@@ -155,50 +155,58 @@ def test_images_replace_the_engagements_when_narrow(core):
 
 
 @pytest.mark.parametrize(
-    ("state", "hints", "calls", "opened"),
+    ("state", "hints", "calls", "files"),
     [
         (
             State.RUNNING,
-            ["Enter  Open a shell", "x      Stop", "o      Open its folder", "d      Delete"],
+            [
+                "Enter  Open a shell",
+                "x      Stop",
+                "t      See its files",
+                "o      Open its folder",
+                "d      Delete",
+            ],
             ["shell", "stop"],
-            ["/w/lab-web"],
+            True,
         ),
         (
             State.STOPPED,
             [
                 "Enter  Start and open",
                 "s      Start only",
+                "t      See its files",
                 "o      Open its folder",
                 "a      Archive",
                 "d      Delete",
             ],
             ["shell", "start", "archive"],
-            ["/w/lab-web"],
+            True,
         ),
         (
             State.NO_CONTAINER,
             [
                 "Enter  Start and open",
                 "s      Start only",
+                "t      See its files",
                 "o      Open its folder",
                 "a      Archive",
                 "d      Delete",
             ],
             ["shell", "start", "archive"],
-            ["/w/lab-web"],
+            True,
         ),
-        (State.NO_WORKSPACE, ["d      Delete the container"], [], []),
+        (State.NO_WORKSPACE, ["d      Delete the container"], [], False),
     ],
 )
 @pytest.mark.parametrize("size", [WIDE, (120, 29), NARROW])
-def test_each_state_has_its_actions(core, state, hints, calls, opened, size):
+def test_each_state_has_its_actions(core, state, hints, calls, files, size):
     """In each state only its actions are shown, and the other keys do nothing.
 
     Case: `s` on an engagement that is already running does something, or an engagement without a
         container cannot be used again.
     Affects: tui.detail.ACTIONS, tui.main_screen
-    How: every key in each state; the engagement goes back to it before the next key. `d` only
-        opens a dialog, and Esc closes it.
+    How: every key in each state; the engagement goes back to it before the next key. `t`
+        opens another screen and `d` a dialog, which Esc closes.
     """
 
     async def scenario(terminal):
@@ -206,14 +214,15 @@ def test_each_state_has_its_actions(core, state, hints, calls, opened, size):
         assert len(shown) == len(hints)
         for hint in hints:
             assert hint in terminal.text
-        for key in ("enter", "s", "x", "o", "a", "d"):
+        for key in ("enter", "s", "x", "t", "o", "a", "d"):
             core.statuses = [engagement("lab-web", state)]
             await terminal.refresh()
             await terminal.press(key)
             if terminal.app.screen is not terminal.main:
                 await terminal.press("escape")
         assert sorted(call[0] for call in core.calls) == sorted(calls)
-        await terminal.until(lambda: core.opened == opened)
+        assert len(core.listed) == int(files)
+        await terminal.until(lambda: len(core.opened) == int(files))
 
     core.statuses = [engagement("lab-web", state)]
     use(scenario, size)
@@ -298,6 +307,7 @@ def test_manual_has_the_keys_of_the_tui():
     keys |= {"Enter", "Tab", "j", "k", "Shift+P", "Ctrl+Q"}
     manual = Path(__file__).parents[3] / "docs" / "usage.md"
     section = manual.read_text(encoding="utf-8").partition("## 9. The terminal interface")[2]
-    section = section.partition("\n## ")[0]
+    # The keys of the tree of files are in a section of its own.
+    section = section.partition("\n##")[0]
     rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
     assert {key for row in rows for key in re.findall("`(.+?)`", row)} == keys

@@ -151,3 +151,40 @@ def test_folder_opens_from_the_tui(podman, lab):
 
     assert "is not an hdock workspace" in asyncio.run(run())
     assert podman.other_calls[0] == ["explorer", "--new", str(lab)]
+
+
+def test_tree_shows_the_real_files(podman, lab):
+    """`t` shows what there is in the directory of the engagement, and `o` opens it.
+
+    Case: the tree asks `core` for a folder with a path that it does not understand.
+    Affects: tui.files_screen, core.files, core.host.open_folder
+    How: a new engagement with too many files to read them all, and a link; the folder with
+        them is unfolded and opened.
+    """
+    (lab / "evidence").mkdir(exist_ok=True)
+    for number in range(300):
+        (lab / "evidence/{:03}".format(number)).touch()
+    (lab / "a-link").symlink_to("/etc")
+    podman.programs["xdg-open"] = lambda args: Result(0, "", "")
+    names = sorted((path.name for path in lab.iterdir()), key=str.casefold)
+    down = ["j"] * (names.index("evidence") + 1)
+
+    async def run():
+        app = HdockApp()
+        async with app.run_test(size=(120, 34)) as pilot:
+            for keys in (["t"], [*down, "enter"], ["o"]):
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.press(*keys)
+            await app.workers.wait_for_complete()
+            async with asyncio.timeout(10):
+                while not podman.other_calls:
+                    await pilot.pause(0.01)
+            strips = app.screen._compositor.render_strips()
+            return "\n".join("".join(segment.text for segment in strip) for strip in strips)
+
+    shown = asyncio.run(run())
+    assert "├── a-link → /etc" in shown
+    assert "├── ▼ evidence" in shown
+    assert "│   ├── 000  0 B, less than 1 hour ago" in shown
+    assert podman.other_calls == [["xdg-open", str(lab / "evidence")]]

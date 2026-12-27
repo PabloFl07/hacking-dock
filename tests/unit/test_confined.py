@@ -13,6 +13,7 @@ ACTIONS = {
     "read": lambda workspace: confined.read(workspace, "logs/scope/file", 100),
     "exists": lambda workspace: confined.exists(workspace, "logs/scope/file"),
     "make_directory": lambda workspace: confined.make_directory(workspace, "logs/scope"),
+    "check_directory": lambda workspace: confined.check_directory(workspace, "logs/scope"),
 }
 
 

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from hdock.core.engagements import ActionResult, ShellResult
+from hdock.core.files import ROOT, Folder
 from hdock.core.images import Image
 from hdock.core.inventory import EngagementStatus, State
 from hdock.core.metadata import Engagement
@@ -61,6 +62,12 @@ class FakeCore:
         self.shell_warning = None
         # What starting the container gave before the shell.
         self.ready = ActionResult(changed=False)
+        # Folders of every engagement, the reads of them and function that runs before each one.
+        # As in the real one, those that are missing here only appear when they are asked for.
+        self.folders = {ROOT: Folder()}
+        self.unread = {}
+        self.listed = []
+        self.disk = lambda: None
         # Directories opened in the file manager, and function that runs in its place.
         self.opened = []
         self.file_manager = lambda: None
@@ -120,8 +127,19 @@ class FakeCore:
         self._change(engagement_id, State.RUNNING)
         return ShellResult(running, self.shell_warning)
 
-    def workspace_path(self, engagement_id):
-        return Path("/w") / engagement_id
+    def read_tree(self, engagement_id):
+        self.listed.append((engagement_id, None))
+        self.disk()
+        return dict(self.folders)
+
+    def read_folders(self, engagement_id, folders):
+        self.listed.append((engagement_id, [str(path) for path in folders]))
+        self.disk()
+        known = self.folders | self.unread
+        return {path: known.get(path, Folder(problem="No such file")) for path in folders}
+
+    def folder_path(self, engagement_id, folder):
+        return Path("/w") / engagement_id / folder
 
     def open_folder(self, folder):
         self.opened.append(str(folder))

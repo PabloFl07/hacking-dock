@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import pytest
 from fake_core import NOW, FakeBuilder, FakeCore
 
-from hdock.core import clock, creation, engagements, host, images, inventory, workspaces
+from hdock.core import clock, creation, engagements, files, host, images, inventory, workspaces
 from hdock.tui import build as build_module
 from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
@@ -24,7 +24,9 @@ def core(monkeypatch):
     monkeypatch.setattr(images, "list_all", lambda: list(fake.images))
     monkeypatch.setattr(workspaces, "describe", lambda status: fake.describe(status))
     monkeypatch.setattr(creation, "create", fake.create)
-    monkeypatch.setattr(inventory, "workspace_path", fake.workspace_path)
+    monkeypatch.setattr(files, "read_tree", fake.read_tree)
+    monkeypatch.setattr(files, "read", fake.read_folders)
+    monkeypatch.setattr(files, "folder_path", fake.folder_path)
     monkeypatch.setattr(host, "open_folder", fake.open_folder)
     for name in ("start", "stop", "open_shell", "remove_container"):
         monkeypatch.setattr(engagements, name, getattr(fake, name))

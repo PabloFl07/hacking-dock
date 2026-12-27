@@ -17,7 +17,14 @@ from hdock.core.images import Image
 from hdock.core.inventory import EngagementStatus
 from hdock.text import image_size, modes_text
 from hdock.tui.palette import Command
-from hdock.tui.widgets import BUSY_STYLE, STATE_STYLES, built_text, created_text, is_closing
+from hdock.tui.widgets import (
+    BUSY_STYLE,
+    STATE_STYLES,
+    built_text,
+    created_text,
+    is_closing,
+    rich_style,
+)
 
 # The text of each cell, and its style.
 Row = tuple[tuple[str, str], ...]
@@ -69,10 +76,7 @@ class Table(DataTable):
         self.move_cursor(row=self.get_row_index(key))
 
     def _cell(self, text: str, style: str) -> Text:
-        """Cells take Rich text, which does not know the theme's variables."""
-        variables = self.app.theme_variables
-        words = [variables.get(word.removeprefix("$"), word) for word in style.split()]
-        return Text(text, style=" ".join(words), no_wrap=True, overflow="ellipsis")
+        return Text(text, style=rich_style(self, style), no_wrap=True, overflow="ellipsis")
 
 
 class EngagementsTable(Table):

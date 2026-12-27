@@ -6,7 +6,7 @@ import time
 import pytest
 from driver import use
 
-from hdock.core import inventory
+from hdock.core import files
 from hdock.core.errors import HdockError
 
 
@@ -53,7 +53,7 @@ def test_folder_that_does_not_open_says_why(core, monkeypatch, step, error, reas
         raise error
 
     if step == "check":
-        monkeypatch.setattr(inventory, "workspace_path", fail)
+        monkeypatch.setattr(files, "folder_path", fail)
     else:
         core.file_manager = fail
 

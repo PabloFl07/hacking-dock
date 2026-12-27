@@ -3,17 +3,21 @@
 import threading
 from collections.abc import Callable
 from contextvars import copy_context
+from functools import partial
+from pathlib import PurePath
 from typing import TYPE_CHECKING
 
-from hdock.core import creation, engagements, host, inventory, workspaces
+from hdock.core import creation, engagements, files, host, workspaces
 from hdock.core.engagements import ActionResult
 from hdock.core.errors import HdockError, unexpected
 from hdock.core.images import Image
+from hdock.core.safe_text import printable
 from hdock.tui import terminal
 from hdock.tui.actions import Action
 from hdock.tui.delete_dialogs import ArchivedScreen, DeleteAnswer, DeleteScreen
 from hdock.tui.detail import Row, only_container
 from hdock.tui.dialogs import ConfirmScreen
+from hdock.tui.files_screen import FilesScreen
 from hdock.tui.new_dialogs import NewScreen
 from hdock.tui.widgets import short_path
 
@@ -26,8 +30,8 @@ class Flows:
 
     def __init__(self, main: "MainScreen") -> None:
         self._main = main
-        # The engagements whose folder is being opened.
-        self._opening: set[str] = set()
+        # The folders that are being opened, each one with its engagement.
+        self._opening: set[tuple[str, PurePath]] = set()
 
     def start(self, row: Row) -> None:
         report = self._change_reporter("running", "was already running")
@@ -61,25 +65,41 @@ class Flows:
             )
         self._main.reload_now()
 
-    def open_folder(self, row: Row) -> None:
-        """Not an `Action`: it changes nothing, so the engagement can be used meanwhile."""
+    def show_files(self, row: Row) -> None:
+        def closed(error: HdockError | None) -> None:
+            if error is not None:
+                self._main.show_error(str(error))
+
+        self._main.app.push_screen(
+            FilesScreen(row.status.id, row.directory, partial(self.open_folder, row)), closed
+        )
+
+    def open_folder(self, row: Row, folder: PurePath = files.ROOT) -> None:
+        """The one of the engagement, or one inside it.
+
+        It is not an `Action`: it changes nothing, so the engagement can be used meanwhile.
+        """
         engagement_id = row.status.id
+        name = "its folder"
+        if folder != files.ROOT:
+            name = printable(str(folder))
+        opening = (engagement_id, folder)
         # Holding the key down would open one window after another.
-        if engagement_id in self._opening:
+        if opening in self._opening:
             return
-        self._opening.add(engagement_id)
+        self._opening.add(opening)
 
         def run() -> None:
             try:
-                host.open_folder(inventory.workspace_path(engagement_id))
+                host.open_folder(files.folder_path(engagement_id, folder))
             except HdockError as error:
                 self._main.post_message(self._main.NotOpened(error))
             except Exception as error:
                 self._main.post_message(self._main.NotOpened(unexpected(error)))
             finally:
-                self._opening.discard(engagement_id)
+                self._opening.discard(opening)
 
-        self._main.notify("{}: opening its folder".format(engagement_id), markup=False)
+        self._main.notify("{}: opening {}".format(engagement_id, name), markup=False)
         # On quitting nobody waits for it: by then the program is already on its own.
         threading.Thread(target=copy_context().run, args=(run,), daemon=True).start()
 

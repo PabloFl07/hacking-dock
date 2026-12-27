@@ -147,15 +147,18 @@ class Detail(VerticalScroll, can_focus=False):
 
         Without changes it does nothing: measuring goes through all the files.
         """
+        if row is None:
+            # Even if there was none: after `forget`, the old one is still on the screen.
+            self._row = None
+            self._busy = None
+            self.border_title = ""
+            self._show_parts(False)
+            return
         same_row = row == self._row
         if same_row and busy == self._busy:
             return
         self._row = row
         self._busy = busy
-        if row is None:
-            self.border_title = ""
-            self._show_parts(False)
-            return
         if not same_row:
             self._show_facts(row.status, row.directory)
             if row.status.state != State.NO_WORKSPACE:

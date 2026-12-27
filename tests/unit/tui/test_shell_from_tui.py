@@ -153,3 +153,28 @@ def test_files_are_measured_again_after_the_shell(core, error):
         assert "11, 1.2 MB" in terminal.text
 
     use(scenario)
+
+
+def test_engagement_deleted_during_its_shell_leaves_the_screen(core):
+    """If the only engagement is gone on coming back from its shell, its detail goes too.
+
+    Case: it is deleted from another terminal, and the TUI still offers to open a shell in it.
+    Affects: tui.detail.Detail.show, tui.detail.Detail.forget
+    How: a single engagement, which is no longer in the list when its shell ends.
+    """
+    core.statuses = core.statuses[:1]
+
+    def shell():
+        core.statuses = []
+        return True
+
+    core.shell = shell
+
+    async def scenario(terminal):
+        assert "Open a shell" in terminal.text
+        await terminal.press("enter")
+        assert terminal.selected is None
+        assert "Open a shell" not in terminal.text
+        assert "lab-demo" not in terminal.text
+
+    use(scenario)

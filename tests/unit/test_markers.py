@@ -38,7 +38,7 @@ def test_valid_marker_identifies_the_workspace(directory, mode):
     """A directory with its marker is hdock's, even if the permissions have changed.
 
     Case: the `chmod -R u+rwX` that hdock itself suggests leaves the workspace unusable.
-    Affects: core.inventory.foreign_dirs
+    Affects: core.markers.read, core.inventory.foreign_dirs
     How: marker with an extra key, in 0400 and in 0600.
     """
     file = directory / ".hdock"
@@ -72,7 +72,7 @@ def test_wrong_marker_makes_the_folder_foreign(directory, content, reason):
     """Without a valid marker the directory is foreign, and the reason is given.
 
     Case: hdock takes a user's directory or a renamed copy as its own, and offers to delete it.
-    Affects: core.inventory.foreign_dirs
+    Affects: core.markers.read, core.inventory.foreign_dirs
     How: no marker, unreadable contents, missing or invalid fields and another directory's id.
     """
     if isinstance(content, str):
@@ -90,7 +90,7 @@ def test_marker_must_be_a_regular_file(directory, tmp_path, kind):
 
     Case: a link to another directory's marker makes it pass as a workspace, or a pipe
         leaves `hdock ls` hanging.
-    Affects: core.inventory.foreign_dirs
+    Affects: core.markers.read, core.inventory.foreign_dirs
     How: link to a correct marker, directory and named pipe.
     """
     marker = directory / ".hdock"
@@ -108,7 +108,7 @@ def test_unreadable_marker_is_explained(directory):
     """If there is no permission to read the marker, the reason says so.
 
     Case: `ls` fails completely, or the user thinks the marker has been lost.
-    Affects: core.inventory.foreign_dirs
+    Affects: core.markers.read, core.inventory.foreign_dirs
     How: correct marker with permissions 000.
     """
     marker = directory / ".hdock"

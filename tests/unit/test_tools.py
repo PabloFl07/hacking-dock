@@ -72,7 +72,7 @@ def test_invalid_modes_show_the_available_ones(modes):
     ],
 )
 def test_wrong_tool_list_is_rejected(tools_dir, content, mentioned):
-    """An incorrect tool list does not reach the build (R9).
+    """An incorrect tool list does not reach the build.
 
     Case: a name in the TOML reaches apt as an option or a command, or a typo is ignored.
     Affects: core.tools.resolve_packages

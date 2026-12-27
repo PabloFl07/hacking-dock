@@ -9,7 +9,7 @@ pytestmark = pytest.mark.podman
 
 
 def test_real_image_is_labelled_and_listed(real, image):
-    """The built image carries its data and hdock recognizes it (R5).
+    """The built image carries its data and hdock recognizes it.
 
     Case: Podman stores the labels another way and `create` does not find the image.
     Affects: core.images, core.podman
@@ -28,7 +28,7 @@ def test_real_image_is_labelled_and_listed(real, image):
 
 
 def test_tools_work_without_privileges(real, image):
-    """nmap and ping work in the container exactly as hdock creates it (R10).
+    """nmap and ping work in the container exactly as hdock creates it.
 
     Case: a binary with capabilities does not start, or nmap tries a scan that needs root.
     Affects: resources/images/Containerfile, core.podman.create_container
@@ -44,7 +44,7 @@ def test_tools_work_without_privileges(real, image):
 
 
 def test_new_build_does_not_replace_the_previous_one(real, image):
-    """Another build does not change the tag or the earlier containers (R6, R21).
+    """Another build does not change the tag or the earlier containers.
 
     Case: an engagement in progress silently starts using other tools.
     Affects: core.images.build, core.creation.create
@@ -61,7 +61,7 @@ def test_new_build_does_not_replace_the_previous_one(real, image):
 
 
 def test_missing_package_does_not_give_an_image(real, image):
-    """If apt does not find a package, its error is shown and there is no new image (R8).
+    """If apt does not find a package, its error is shown and there is no new image.
 
     Case: the build goes ahead and the image comes out without a tool.
     Affects: resources/images/Containerfile, core.images.build

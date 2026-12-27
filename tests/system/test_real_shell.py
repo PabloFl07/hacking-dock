@@ -13,7 +13,7 @@ WARNING = "LOG NOT AVAILABLE"
 
 
 def test_commands_are_recorded_as_typed(real):
-    """Each command is logged exactly as typed, with its real exit code (R22, R23).
+    """Each command is logged exactly as typed, with its real exit code.
 
     Case: the log changes the quotes, skips commands or records a plugin's code.
     Affects: resources/shell/logging.zsh
@@ -52,7 +52,7 @@ def test_commands_are_recorded_as_typed(real):
 
 
 def test_recorded_time_is_the_host_time(real):
-    """The time of the commands is the machine's, with its time zone (R24).
+    """The time of the commands is the machine's, with its time zone.
 
     Case: the container uses UTC and the evidence does not match the client's logs.
     Affects: resources/shell/logging.zsh, core.podman.create_container
@@ -69,7 +69,7 @@ def test_recorded_time_is_the_host_time(real):
 
 
 def test_two_terminals_do_not_mix(real):
-    """Two shells open at the same time can be told apart in the log (R25).
+    """Two shells open at the same time can be told apart in the log.
 
     Case: it is unclear which terminal each command ran in, or their lines get mixed up.
     Affects: resources/shell/logging.zsh, core.engagements.open_shell
@@ -93,7 +93,7 @@ def test_two_terminals_do_not_mix(real):
 
 @pytest.mark.parametrize("problem", ["no directory", "read-only"])
 def test_unavailable_log_is_visible(real, image, problem):
-    """If it cannot be logged, each command warns and work can go on (R26).
+    """If it cannot be logged, each command warns and work can go on.
 
     Case: hours of work go unlogged and nobody finds out until writing the report.
     Affects: resources/shell/logging.zsh
@@ -118,7 +118,7 @@ def test_unavailable_log_is_visible(real, image, problem):
 
 @pytest.mark.parametrize("network", ["none", "pasta"])
 def test_shell_downloads_nothing(real, image, network):
-    """The shell works offline and, if there is a connection, downloads nothing (R27).
+    """The shell works offline and, if there is a connection, downloads nothing.
 
     Case: Powerlevel10k downloads gitstatusd on opening and the shell keeps waiting.
     Affects: resources/shell

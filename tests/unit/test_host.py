@@ -24,7 +24,7 @@ def commands(result):
 
 
 def test_new_range_does_not_overlap_any_other():
-    """The range offered starts after all the existing ones (R4).
+    """The range offered starts after all the existing ones.
 
     Case: two users share ids and one can access the files of the other's containers.
     Affects: core.host._check_subordinate_ids

@@ -9,8 +9,8 @@ def test_full_walkthrough(real, request):
 
     Case: each command works on its own, but not one after another from scratch.
     Affects: hdock
-    How: the commands in fase-1.md, section 1, typed in a simulated terminal. From
-        `setup`, only creating the temporary directories is accepted.
+    How: a whole session with a lab, typed in a simulated terminal. From `setup`, only
+        creating the temporary directories is accepted.
     """
     setup = real.terminal("setup")
     setup.expect("[y/N]")

@@ -1,5 +1,5 @@
 # hdock's zsh configuration. Loaded by /root/.zshrc.
-# The order matters: it is explained in docs/drafts/fase-1.md §9.
+# The order matters: the log goes last, so that nothing changes it.
 
 # 1. zsh options and history. INC_APPEND_HISTORY writes each command right away,
 #    so that it is not lost if the container stops with the session open.

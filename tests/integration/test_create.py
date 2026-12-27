@@ -33,7 +33,7 @@ def test_container_is_isolated(podman, image, lab, workspaces):
     Case: a permission, a port or a host directory slips in, or the shared directory
         is no longer read-only.
     Affects: core.creation.create, core.podman.create_container
-    How: every option Podman receives is compared with those in fase-1.md, section 8.
+    How: every option Podman receives is compared with those in docs/architecture.md, section 5.
     """
     container = podman.container("lab-one")
     options = [option for option in container["Options"] if option[0] != "--cidfile"]
@@ -66,7 +66,7 @@ def test_container_is_isolated(podman, image, lab, workspaces):
 
 @pytest.mark.parametrize("left", ["both", "workspace", "container"])
 def test_existing_engagement_is_never_overwritten(cli, podman, lab, workspaces, snapshot, left):
-    """`create` with an id already in use changes nothing (R15).
+    """`create` with an id already in use changes nothing.
 
     Case: an id is repeated and the data of the earlier engagement is lost.
     Affects: core.creation.create
@@ -89,7 +89,7 @@ def test_existing_engagement_is_never_overwritten(cli, podman, lab, workspaces, 
 
 
 def test_failed_creation_leaves_nothing(cli, podman, image, workspaces, isolated_home):
-    """If Podman does not create the container, no workspace is left and the reason is shown (R14).
+    """If Podman does not create the container, no workspace is left and the reason is shown.
 
     Case: the id is taken by a half-made engagement that cannot be used.
     Affects: core.creation.create
@@ -193,7 +193,7 @@ def test_old_image_is_warned_about(cli, clock, image, days, warned):
 
 @pytest.mark.parametrize("command", ["create", "start", "stop", "rm"])
 def test_invalid_id_does_not_reach_podman(cli, podman, isolated_home, command):
-    """No command accepts an id that leads outside the workspaces directory (R16).
+    """No command accepts an id that leads outside the workspaces directory.
 
     Case: a new or changed command builds the path without validating the id.
     Affects: core.paths.workspace_dir, cli.main

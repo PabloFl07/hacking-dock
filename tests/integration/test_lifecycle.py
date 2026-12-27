@@ -56,7 +56,7 @@ def test_command_in_each_situation(
     Case: a damaged engagement cannot be stopped, one without a workspace is started, or
         repeating a command fails or clutters the log.
     Affects: core.engagements.start, core.engagements.stop, core.engagements.remove_container
-    How: the cells of the table in h3-auditorias.md; the container, the log and the other
+    How: each command in each situation; the container, the log and the other
         files of the workspace are checked.
     """
     prepare(situation, podman, lab)
@@ -237,7 +237,7 @@ def without(key):
     ],
 )
 def test_damaged_engagement_does_not_hide_the_others(cli, lab, workspaces, damaged):
-    """With a damaged engagement.yaml, `ls` warns and shows the others (R20).
+    """With a damaged engagement.yaml, `ls` warns and shows the others.
 
     Case: a badly hand-edited file stops the user from seeing any engagement.
     Affects: core.inventory.list_all

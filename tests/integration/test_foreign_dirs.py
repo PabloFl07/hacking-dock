@@ -35,7 +35,7 @@ def interactive(cli, monkeypatch):
 
 @pytest.mark.parametrize("command", [["ls"], ["ls", "-s"]])
 def test_foreign_folders_do_not_hide_the_workspaces(cli, podman, lab, command):
-    """With foreign directories, listings show the rest and warn about them (R20).
+    """With foreign directories, listings show the rest and warn about them.
 
     Case: a backup with uppercase letters in its name hides every workspace.
     Affects: core.inventory.list_all, core.workspaces.list_all, cli.main

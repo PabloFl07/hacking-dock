@@ -1,8 +1,11 @@
+import sys
+
 import pytest
 
 from hdock.core import images
 from hdock.core.errors import HdockError, HostError, JournalError, UsageError
 from hdock.core.process import Result
+from hdock.tui.app import HdockApp
 
 
 @pytest.mark.parametrize(
@@ -156,3 +159,28 @@ def test_every_command_has_an_example(cli, command):
     examples = lines[max(lines.index(x) for x in lines if x in ("Example:", "Examples:")) :]
     assert any(line.startswith("hdock " + command) for line in examples)
     assert not any(line.count("hdock ") > 1 for line in examples)
+
+
+def test_tui_needs_a_terminal(cli, monkeypatch):
+    """Without a terminal, `hdock tui` is an incorrect use.
+
+    Case: in a script, the interface fills the output with control sequences.
+    Affects: cli.tui
+    How: with the input redirected; the interface must not start.
+    """
+    monkeypatch.setattr(HdockApp, "run", lambda self: pytest.fail("It started"))
+    result = cli("tui")
+    assert result.code == 2
+    assert "terminal" in result.err
+
+
+def test_tui_exits_with_the_code_of_the_interface(cli, monkeypatch):
+    """`hdock tui` exits with the code the interface closed with.
+
+    Case: the host is not ready and the command ends as if everything were fine.
+    Affects: cli.tui
+    How: an interface that closes with 3.
+    """
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(HdockApp, "run", lambda self: self.exit(return_code=3))
+    assert cli("tui", terminal=True).code == 3

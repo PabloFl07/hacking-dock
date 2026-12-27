@@ -30,7 +30,7 @@ def mode(path):
     "engagement_id", ["../x", "A", "a b", "-x", "", "ab", "a" * 41, "abc\n", "abc-", "añb"]
 )
 def test_invalid_id_never_becomes_a_path(engagement_id):
-    """An invalid id is rejected and no path is obtained (R16).
+    """An invalid id is rejected and no path is obtained.
 
     Case: with "../x", a directory outside the workspaces is created or read.
     Affects: core.paths.workspace_dir

@@ -1,0 +1,46 @@
+"""The fixtures of the TUI tests."""
+
+from contextlib import contextmanager
+
+import pytest
+from fake_core import NOW, FakeBuilder, FakeCore
+
+from hdock.core import clock, creation, engagements, images, inventory, workspaces
+from hdock.tui import build as build_module
+from hdock.tui import main_screen
+from hdock.tui.app import HdockApp
+
+
+@contextmanager
+def _suspended():
+    yield
+
+
+@pytest.fixture
+def core(monkeypatch):
+    fake = FakeCore()
+    monkeypatch.setattr(inventory, "list_all", fake.list_engagements)
+    monkeypatch.setattr(inventory, "foreign_dirs", lambda: list(fake.foreign))
+    monkeypatch.setattr(images, "list_all", lambda: list(fake.images))
+    monkeypatch.setattr(workspaces, "describe", lambda status: fake.describe(status))
+    monkeypatch.setattr(creation, "create", fake.create)
+    for name in ("start", "stop", "open_shell", "remove_container"):
+        monkeypatch.setattr(engagements, name, getattr(fake, name))
+    for name in ("archive", "check_deletable", "delete"):
+        monkeypatch.setattr(workspaces, name, getattr(fake, name))
+    # Without a terminal, Textual cannot lend it.
+    monkeypatch.setattr(HdockApp, "suspend", lambda self: _suspended())
+    monkeypatch.setattr(clock, "now", lambda: NOW)
+    # The tests refresh by hand.
+    monkeypatch.setattr(main_screen, "REFRESH_SECONDS", 3600)
+    return fake
+
+
+@pytest.fixture
+def builder(core, monkeypatch):
+    fake = FakeBuilder(core)
+    monkeypatch.setattr(images, "build", fake.build)
+    monkeypatch.setattr(build_module, "REFRESH_SECONDS", 0.05)
+    yield fake
+    # So that no thread is left waiting.
+    fake.end()

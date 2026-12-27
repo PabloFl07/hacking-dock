@@ -23,7 +23,7 @@ def results():
 
 
 def test_size_is_only_measured_when_asked(cli, podman, lab, monkeypatch):
-    """`ls -s` adds size and last change; `ls` does not even compute them (R33).
+    """`ls -s` adds size and last change; `ls` does not even compute them.
 
     Case: `ls` takes seconds with large workspaces, or an engagement without a directory breaks -s.
     Affects: cli.ls, core.workspaces.describe
@@ -80,7 +80,7 @@ def test_list_suggests_prune(cli, podman, lab, count, hint):
 def test_only_the_exact_name_deletes(
     cli, podman, lab, archive, snapshot, command, container, answer
 ):
-    """The data is only deleted if the exact name is typed (R34).
+    """The data is only deleted if the exact name is typed.
 
     Case: a `y` typed without looking deletes the evidence of an engagement.
     Affects: cli.rm, cli.prune, cli.archive

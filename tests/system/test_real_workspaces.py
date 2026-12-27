@@ -8,7 +8,7 @@ pytestmark = [pytest.mark.podman, pytest.mark.usefixtures("light_image")]
 
 
 def test_files_of_other_container_users_can_be_archived(real, tmp_path):
-    """Files of another user of the container do not block the workspace (R37).
+    """Files of another user of the container do not block the workspace.
 
     Case: a database leaves files the user can neither read nor delete, and the workspace
         stays forever.

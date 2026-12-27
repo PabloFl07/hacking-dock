@@ -193,7 +193,7 @@ def test_change_by_hand_is_recorded_with_a_command(cli, started, versions):
     """Without a terminal `start` refuses, says how to record the change, and then works.
 
     Case: a script or the TUI cannot go on in any way.
-    Affects: core.engagements.UnrecordedScopeError, core.readiness.record_scope, cli.scope
+    Affects: core.readiness.UnrecordedScopeError, core.readiness.record_scope, cli.scope
     How: `start` on a running container too, the command without a reason and with it, twice.
     """
     cli("start", "lab-one")

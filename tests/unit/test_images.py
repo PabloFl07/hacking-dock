@@ -51,7 +51,7 @@ def test_build_receives_everything_it_installs(podman):
 
 @pytest.mark.parametrize(("use_cache", "expected"), [(False, 1), (True, 0)])
 def test_cache_is_only_used_on_request(podman, use_cache, expected):
-    """Unless requested, old layers are not reused (R7).
+    """Unless requested, old layers are not reused.
 
     Case: the tag says "today", but the packages are weeks old.
     Affects: core.images.build, core.podman.build

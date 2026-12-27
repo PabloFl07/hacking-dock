@@ -48,7 +48,7 @@ def mode(path):
 
 
 def test_second_run_has_nothing_to_do(cli, machine, workspaces):
-    """After applying the fixes, running `setup` again offers nothing (R1).
+    """After applying the fixes, running `setup` again offers nothing.
 
     Case: a fix does not solve what is checked and `setup` keeps offering it.
     Affects: core.host, cli.setup
@@ -63,7 +63,7 @@ def test_second_run_has_nothing_to_do(cli, machine, workspaces):
 
 
 def test_check_changes_nothing(cli, machine, workspaces, snapshot):
-    """`setup --check` shows the commands without running them or asking (R2).
+    """`setup --check` shows the commands without running them or asking.
 
     Case: the user only wanted to look, and gets permissions changed or a password prompt.
     Affects: core.host.check, cli.setup
@@ -84,7 +84,7 @@ def test_check_changes_nothing(cli, machine, workspaces, snapshot):
 
 @pytest.mark.parametrize(("essential", "code"), [(True, 3), (False, 0)])
 def test_rejected_fix_is_not_applied(cli, machine, workspaces, essential, code):
-    """A rejected fix is not run or repeated, and the code says whether it was serious (R3).
+    """A rejected fix is not run or repeated, and the code says whether it was serious.
 
     Case: the system is changed after a "no", or `setup` approves a machine that will not work.
     Affects: core.host.next_fix, core.host.is_ready, cli.setup

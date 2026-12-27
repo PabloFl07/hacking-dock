@@ -52,7 +52,7 @@ def files_importing(directory, module):
 
 @pytest.mark.parametrize("module", ["typer", "textual"])
 def test_core_does_not_import_interface_libraries(module):
-    """`core` can be used without any interface (R29).
+    """`core` can be used without any interface.
 
     Case: someone shows a Typer message from core and the TUI can no longer use it.
     Affects: core
@@ -62,7 +62,7 @@ def test_core_does_not_import_interface_libraries(module):
 
 
 def test_only_process_imports_subprocess():
-    """External programs are run from a single module (R30).
+    """External programs are run from a single module.
 
     Case: a module calls subprocess on its own and the unit tests run podman.
     Affects: hdock
@@ -113,7 +113,7 @@ def test_cli_loads_textual_only_when_needed():
 
 
 def test_core_does_not_print_or_ask():
-    """`core` does not write to the terminal or ask questions (R31).
+    """`core` does not write to the terminal or ask questions.
 
     Case: a print left behind in core breaks the TUI's screen.
     Affects: core
@@ -148,7 +148,7 @@ def test_import_checker_detects_every_form(source):
 def test_call_checker_detects_nested_calls():
     """The checker detects print and input inside functions.
 
-    Case: the R31 test only looks at the top level of the file and never fails.
+    Case: the test only looks at the top level of the file and never fails.
     Affects: tests.unit.test_architecture
     How: sample code with both calls inside a function.
     """

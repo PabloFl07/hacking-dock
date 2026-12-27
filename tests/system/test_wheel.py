@@ -15,7 +15,7 @@ def uv(*args):
 
 
 def test_installed_package_works_outside_the_repo(light_image, tmp_path):
-    """hdock installed from its package builds and creates engagements (R32).
+    """hdock installed from its package builds and creates engagements.
 
     Case: it works in the repo, but the package lacks a resource or a dependency.
     Affects: pyproject.toml, resources

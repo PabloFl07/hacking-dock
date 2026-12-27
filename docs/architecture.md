@@ -54,69 +54,97 @@ The running state is not stored because it would become wrong after restarting t
 ```
 src/hdock/
 ├── constants.py       # name, prefixes and limits
-├── text.py            # how dates and sizes are written, for both interfaces
-├── cli/main.py        # commands (Typer): input, questions and output
+├── text.py            # how both interfaces write dates, sizes and results
+├── cli/               # command line (Typer): input, questions and output
+│   ├── main.py        # index of commands, general options and errors
+│   ├── preparation.py # setup, build and images
+│   ├── daily.py       # create, start, shell, stop, ls and tui
+│   ├── scope.py       # scope, and its questions before starting
+│   ├── cleanup.py     # rm, archive and prune
+│   ├── console.py     # writing, asking and cancelling
+│   └── arguments.py   # arguments that several commands take
 ├── tui/               # terminal interface (Textual)
 │   ├── app.py         # application, theme and quitting
-│   ├── main_screen.py # main screen: data, actions and filter
-│   ├── widgets.py     # tables, detail and the actions of each state
-│   ├── dialogs.py     # dialogs
+│   ├── main_screen.py # reads the data and connects everything else
+│   ├── tables.py      # the two lists, and the filter
+│   ├── detail.py      # the selected engagement, and the actions of each state
 │   ├── build.py       # a build under way and its panel
+│   ├── flows.py       # what is done with an engagement, step by step
+│   ├── actions.py     # the actions under way and their threads
+│   ├── dialogs.py     # messages and questions
+│   ├── new_dialogs.py # building an image and creating an engagement
+│   ├── delete_dialogs.py # archiving and deleting
+│   ├── terminal.py    # the shell, and what is written without the interface
 │   ├── palette.py     # command palette
+│   ├── widgets.py     # what the panels share
 │   └── hdock.tcss     # styles
 ├── core/              # all the logic
-│   ├── engagements.py # engagements: create, start, stop, open shell, marker
+│   ├── creation.py    # creates an engagement, or leaves nothing
+│   ├── engagements.py # start, stop, open a shell and delete the container
+│   ├── inventory.py   # which engagements there are, and in which state
+│   ├── readiness.py   # whether an engagement can be started
+│   ├── workspaces.py  # directories: measure, archive and delete
+│   ├── containers.py  # the container of an engagement
+│   ├── markers.py     # .hdock: which directories are hdock's
 │   ├── metadata.py    # engagement.yaml: reads, checks and writes it
 │   ├── scope.py       # scope.yaml: reads and checks it
 │   ├── scope_versions.py # recorded versions of the scope, and what has changed
 │   ├── scope_draft.py # private copy of the scope while it is edited
+│   ├── urls.py        # what a URL of the scope reaches
 │   ├── documents.py   # YAML of the workspace, read without trusting it
 │   ├── confined.py    # files below a workspace, without following links
-│   ├── workspaces.py  # directories: measure, archive and delete
+│   ├── safe_text.py   # texts that cannot send codes to the terminal
+│   ├── zips.py        # writes a zip and checks it
 │   ├── images.py      # build and find images
-│   ├── host.py        # setup's checks and fixes, and the user's editor
 │   ├── tools.py       # reads and validates the tool lists
+│   ├── host.py        # setup's checks and fixes, and the user's editor
 │   ├── podman.py      # translates operations into Podman commands
 │   ├── process.py     # runs external programs
 │   ├── paths.py       # paths and configuration
 │   ├── journal.py     # management logs
-│   ├── urls.py        # what a URL of the scope reaches
+│   ├── clock.py       # the present, in a single place
 │   └── errors.py      # errors and exit codes
 └── resources/         # Containerfile, tool lists, shell and workspace template
 ```
 
 ```mermaid
 flowchart TD
-    cli --> engagements & workspaces & images & host & scope_draft
-    tui --> engagements & workspaces & images & tools
-    workspaces --> engagements & journal
-    scope_draft --> engagements & scope_versions & host & journal
-    engagements --> images & podman & journal & metadata & scope & scope_versions
-    metadata & scope --> documents
-    scope --> urls
-    scope_versions --> journal & documents & confined
-    journal --> confined
+    cli --> creation & engagements & workspaces & images & host & scope_draft
+    tui --> creation & engagements & workspaces & images & tools
+    workspaces --> engagements & inventory & journal & zips
+    scope_draft --> readiness & scope & scope_versions & documents & host & journal
+    creation --> containers & markers & images & metadata & scope & scope_versions & documents & journal
+    engagements --> readiness & inventory & containers & images & podman & metadata & scope_versions & journal
+    readiness --> inventory & metadata & scope & scope_versions & documents & journal
+    inventory --> containers & markers & metadata
+    containers --> markers & metadata & podman
+    metadata --> scope & documents
+    scope --> documents & urls
+    scope_versions --> journal & confined
+    documents & journal --> confined
     images --> tools & podman
     host --> podman & process
     podman --> process
 ```
 
-The diagram leaves out `paths`, `errors` and `constants`, which almost every module uses.
+The diagram leaves out `paths`, `errors`, `constants`, `clock` and `safe_text`, which almost every module uses. For the interfaces it shows only the modules that do something: they also use others that only read or check data.
 
 Rules, checked in `tests/unit/test_architecture.py`:
 
 - `core` does not import Typer or Textual, **does not print and does not ask**. It returns data or raises errors, so that the CLI and the TUI share it.
 - Only `process.py` imports `subprocess`, and only `podman.py` and `host.py` use `process.py`. The tests simulate that single point.
+- The interfaces do not use `podman`, `containers`, `markers` or `journal`: what they need is in the modules above them.
+- The CLI loads Textual only for `hdock tui`, so that the other commands start fast.
 
 In addition, no program is run through a shell: arguments always go in a list. The resources live inside the package so that they are installed with it.
 
 ### The terminal interface
 
-`core` blocks, so the TUI calls it from threads, which never touch the widgets: they send messages to the main screen. Three cases are special:
+Each panel looks after its own data, and `main_screen.py` connects them. `core` blocks, so the TUI calls it from threads, which never touch the widgets: they send messages. Three cases are special:
 
 - **The shell** runs in the main thread, with Textual suspended, because it needs the terminal.
 - **The actions** use their own threads instead of Textual workers. On quitting, Textual cancels the workers that have not started yet, and the action would be lost. The command waits for them to finish.
-- **The build** only adds lines to a queue, which the screen empties with a timer. That way it goes on while a shell is open. It is cancelled by raising an exception from its callback.
+- **The build** only adds lines to a queue, which its panel empties with a timer. That way it goes on while a shell is open. It is cancelled by raising an exception from its callback.
 
 The data is read again every 5 seconds and after each action, but not under a dialog. The files are measured only when the selection or its state changes and on coming back from a shell, because it goes through all of them. It is never treated as markup, because `engagement.yaml` can be edited from the container.
 
@@ -296,7 +324,7 @@ source = "apt"
 
 **Add a mode.** A new file in that directory, with `description` and its tools. The name of the file is the name of the mode. For now, `apt` is the only supported source.
 
-**Add a command.** The logic goes in `core`, and only the input and output in `cli/main.py`. In the TUI, the actions of each state are in `ACTIONS`, in `widgets.py`, and the palette takes them from there. If it needs another Podman command, add it in `podman.py`.
+**Add a command.** The logic goes in `core`, and only the input and output in the module of `cli/` with similar commands. `cli/main.py` has the list of commands, in the order of the help. In the TUI, the actions of each state are in `ACTIONS`, in `detail.py`, the palette takes them from there, and what each one does is in `flows.py`. If it needs another Podman command, add it in `podman.py`.
 
 ## 14. What is missing
 

@@ -140,7 +140,7 @@ def test_failed_deletion_says_what_is_left(cli, finished, workspaces, monkeypatc
 
 
 def test_prune_asks_for_each_one(cli, podman, finished, workspaces):
-    """`prune` asks about each engagement without a container and respects each answer (R35).
+    """`prune` asks about each engagement without a container and respects each answer.
 
     Case: one confirmation counts for all, or a different one from the one shown is deleted.
     Affects: cli.prune
@@ -159,7 +159,7 @@ def test_prune_asks_for_each_one(cli, podman, finished, workspaces):
 
 
 def test_archive_can_be_restored(cli, finished, downloads, tmp_path, snapshot):
-    """What is extracted from the zip is identical to the workspace (R36).
+    """What is extracted from the zip is identical to the workspace.
 
     Case: when a piece of evidence is needed, it is missing, empty or has other contents.
     Affects: core.workspaces.archive

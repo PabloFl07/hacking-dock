@@ -8,7 +8,7 @@ pytestmark = [pytest.mark.podman, pytest.mark.usefixtures("light_image")]
 
 
 def test_engagements_only_reach_their_own_files(real):
-    """Each engagement writes to its workspace, as the user, and nowhere else (R11-R13).
+    """Each engagement writes to its workspace, as the user, and nowhere else.
 
     Case: one client's data is visible from another's engagement, or belongs to an internal
         user and cannot be deleted.
@@ -33,7 +33,7 @@ def test_engagements_only_reach_their_own_files(real):
 
 
 def test_real_states_are_understood(real):
-    """`start`, `stop` and `ls` get the real states right, even if Podman is used (R17, R19).
+    """`start`, `stop` and `ls` get the real states right, even if Podman is used.
 
     Case: Podman gives a state another name and hdock thinks the engagement is still running.
     Affects: core.containers.Container, core.engagements
@@ -51,7 +51,7 @@ def test_real_states_are_understood(real):
 
 
 def test_removal_keeps_the_workspace(real):
-    """`rm` deletes the running container and does not touch the data (R18).
+    """`rm` deletes the running container and does not touch the data.
 
     Case: when deleting the container, Podman also takes what is mounted in it.
     Affects: core.engagements.remove_container

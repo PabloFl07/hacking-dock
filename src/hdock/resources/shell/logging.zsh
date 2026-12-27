@@ -1,4 +1,4 @@
-# Command log in JSON Lines. Format and limits: docs/drafts/fase-1.md §9.
+# Command log in JSON Lines. How it works: docs/architecture.md, section 7.
 
 zmodload zsh/datetime
 zmodload zsh/system

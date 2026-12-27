@@ -80,7 +80,7 @@ def test_command_of_the_error_makes_it_work_again(cli, running, actions):
     """Without a terminal, `start` refuses, and the command it shows is enough.
 
     Case: from the TUI or a script there is no way out.
-    Affects: core.engagements.UnrecordedScopeError, core.readiness.record_scope, cli.scope
+    Affects: core.readiness.UnrecordedScopeError, core.readiness.record_scope, cli.scope
     How: `start` without logs/, the command and `start` again.
     """
     shutil.rmtree(running / "logs")

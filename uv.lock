@@ -82,9 +82,6 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
 ]
-poc = [
-    { name = "textual" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -100,7 +97,6 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.9.0" },
     { name = "ruff", specifier = ">=0.17.8" },
 ]
-poc = [{ name = "textual", specifier = ">=8.2.8" }]
 
 [[package]]
 name = "identify"

@@ -12,9 +12,9 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, RadioButton, RadioSet, Static
 
 from hdock.core import images, paths
-from hdock.core.engagements import EngagementStatus, State
 from hdock.core.errors import HdockError
 from hdock.core.images import Image
+from hdock.core.inventory import EngagementStatus, State
 from hdock.core.workspaces import Archive, Workspace
 from hdock.text import ago, file_size
 from hdock.tui.widgets import built_text

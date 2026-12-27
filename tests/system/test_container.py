@@ -12,7 +12,7 @@ def test_engagements_only_reach_their_own_files(real):
 
     Case: one client's data is visible from another's engagement, or belongs to an internal
         user and cannot be deleted.
-    Affects: core.engagements.create, core.podman.create_container
+    Affects: core.creation.create, core.podman.create_container
     How: two engagements; the first creates a file and the second searches its whole system.
     """
     workspace = real.create("lab-one")
@@ -36,7 +36,7 @@ def test_real_states_are_understood(real):
     """`start`, `stop` and `ls` get the real states right, even if Podman is used (R17, R19).
 
     Case: Podman gives a state another name and hdock thinks the engagement is still running.
-    Affects: core.engagements
+    Affects: core.containers.Container, core.engagements
     How: each command is repeated and the container is stopped with `podman stop`.
     """
     real.create("lab-one")
@@ -95,7 +95,7 @@ def test_marker_is_protected_inside_the_container(real):
     """The workspace's identity cannot be removed or changed from the container.
 
     Case: a tool that cleans /workspace leaves the engagement unrecognizable.
-    Affects: core.engagements.create
+    Affects: core.creation.create
     How: as root, deleting, moving, overwriting, changing permissions and unmounting are tried.
     """
     marker = real.create("lab-one") / ".hdock"

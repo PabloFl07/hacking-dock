@@ -12,14 +12,12 @@ import stat
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from hdock.constants import APP_NAME
-from hdock.core import documents, engagements, journal, paths
-from hdock.core.engagements import EngagementStatus, State
+from hdock.core import clock, engagements, inventory, journal, paths, zips
 from hdock.core.errors import HdockError, JournalError
-
-_CHUNK = 1024 * 1024
+from hdock.core.inventory import EngagementStatus, State
 
 
 @dataclass(frozen=True)
@@ -41,10 +39,7 @@ class Workspace:
 
 @dataclass(frozen=True)
 class Archive:
-    """`skipped` is what a zip cannot hold, such as sockets.
-
-    `renamed` is how the names that are not UTF-8 are written in the zip. Both are safe to show.
-    """
+    """`skipped` and `renamed` are those of `zips.Written`."""
 
     path: Path
     sha256: str
@@ -55,7 +50,7 @@ class Archive:
 def list_all() -> list[Workspace]:
     """All workspaces, oldest first. Makes a single call to Podman."""
     found = [
-        describe(status) for status in engagements.list_all() if status.state != State.NO_WORKSPACE
+        describe(status) for status in inventory.list_all() if status.state != State.NO_WORKSPACE
     ]
     return sorted(found, key=_seniority, reverse=True)
 
@@ -65,7 +60,7 @@ def check_deletable(engagement_id: str) -> Workspace | None:
 
     Raises `HdockError` with the reason if it cannot be deleted.
     """
-    status = engagements.get_status(engagement_id)
+    status = inventory.get_status(engagement_id)
     if status.state == State.NO_WORKSPACE and not status.foreign:
         return None
     if status.foreign or status.mismatched:
@@ -123,7 +118,7 @@ def archive(engagement_id: str, destination: Path | None = None) -> Archive:
 
     If anything fails, no zip is left behind. The workspace never changes.
     """
-    workspace = _open(engagements.get_status(engagement_id))
+    workspace = _open(inventory.get_status(engagement_id))
     if workspace.state == State.RUNNING:
         raise HdockError(
             "{0} is running and its files could change. Stop it first with: {1} stop {0}".format(
@@ -135,8 +130,8 @@ def archive(engagement_id: str, destination: Path | None = None) -> Archive:
     target = _free_name(directory, engagement_id)
     partial = target.with_name(".{}.{}.partial".format(target.name, secrets.token_hex(4)))
     try:
-        expected, skipped, renamed = _write_zip(workspace.path, partial)
-        _verify_zip(partial, expected)
+        written = zips.write(workspace.path, _walk(workspace.path), partial)
+        zips.verify(partial, written.digests)
         with partial.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         partial.rename(target)
@@ -154,7 +149,7 @@ def archive(engagement_id: str, destination: Path | None = None) -> Archive:
         raise JournalError(
             "The archive {} was created, but there is no record of it.\n{}".format(target, error)
         ) from error
-    return Archive(target, digest, skipped, renamed)
+    return Archive(target, digest, written.skipped, written.renamed)
 
 
 def _seniority(workspace: Workspace) -> timedelta:
@@ -176,7 +171,7 @@ def _open(status: EngagementStatus) -> Workspace:
 def describe(status: EngagementStatus) -> Workspace:
     """Measures the workspace of an engagement that has one. Goes through all its files."""
     path = paths.workspace_dir(status.id)
-    now = _now()
+    now = clock.now()
     age = None
     if status.created_at is not None:
         age = now - status.created_at
@@ -255,122 +250,13 @@ def _destination(destination: Path | None, workspace: Path) -> Path:
 
 
 def _free_name(directory: Path, engagement_id: str) -> Path:
-    first = "{}-{}".format(engagement_id, _now().strftime("%Y%m%dT%H%M%S"))
+    first = "{}-{}".format(engagement_id, clock.now().strftime("%Y%m%dT%H%M%S"))
     target = directory / (first + ".zip")
     number = 2
     while target.exists() or target.is_symlink():
         target = directory / "{}.{}.zip".format(first, number)
         number += 1
     return target
-
-
-class _ZipNames:
-    """The name in the zip of each item of a workspace.
-
-    A name that is not UTF-8 does not fit in a zip: its strange bytes are written as `\\xe9`.
-    """
-
-    def __init__(self, workspace: Path, items: list[tuple[Path, os.stat_result]]) -> None:
-        self._names = {workspace: workspace.name}
-        # Each directory with the names in use, so as not to repeat one.
-        self._used = {}
-        for path, _ in items:
-            self._used.setdefault(path.parent, set()).add(path.name)
-        self.renamed = []
-
-    def of(self, path: Path) -> str:
-        if path not in self._names:
-            name = _legible(path.name)
-            if name != path.name:
-                name = self._free(path.parent, name)
-            self._names[path] = self.of(path.parent) + "/" + name
-            if name != path.name:
-                self.renamed.append(self._names[path])
-        return self._names[path]
-
-    def _free(self, parent: Path, name: str) -> str:
-        used = self._used.setdefault(parent, set())
-        free = PurePath(name)
-        number = 2
-        while free.name in used:
-            free = PurePath(name).with_stem("{}.{}".format(PurePath(name).stem, number))
-            number += 1
-        used.add(free.name)
-        return free.name
-
-
-def _legible(name: str) -> str:
-    # Python keeps the bytes that are not UTF-8 as half characters.
-    return os.fsencode(name).decode("utf-8", errors="backslashreplace")
-
-
-def _write_zip(
-    workspace: Path, file: Path
-) -> tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]:
-    """Writes the zip. Returns the sha256 of each entry, what was not saved and what was renamed."""
-    digests = {}
-    skipped = []
-    items = _walk(workspace)
-    names = _ZipNames(workspace, items)
-    descriptor = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as output:
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
-            for path, info in [(workspace, workspace.lstat()), *items]:
-                name = names.of(path)
-                if stat.S_ISLNK(info.st_mode):
-                    digests[name] = _add_link(target, path, name, info)
-                elif stat.S_ISDIR(info.st_mode):
-                    entry = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
-                    target.writestr(entry, b"")
-                    digests[entry.filename] = hashlib.sha256(b"").hexdigest()
-                elif stat.S_ISREG(info.st_mode):
-                    digests[name] = _add_file(target, path, name)
-                else:
-                    skipped.append(name)
-        # The original may be deleted afterwards: this has to be on disk by then.
-        output.flush()
-        os.fsync(output.fileno())
-    renamed = [name for name in names.renamed if name not in skipped]
-    return digests, _printable(skipped), _printable(renamed)
-
-
-def _printable(names: list[str]) -> tuple[str, ...]:
-    return tuple(documents.printable(name) for name in names)
-
-
-def _add_file(target: zipfile.ZipFile, path: Path, name: str) -> str:
-    entry = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
-    entry.compress_type = zipfile.ZIP_DEFLATED
-    digest = hashlib.sha256()
-    with path.open("rb") as source, target.open(entry, "w", force_zip64=True) as copy:
-        while chunk := source.read(_CHUNK):
-            digest.update(chunk)
-            copy.write(chunk)
-    return digest.hexdigest()
-
-
-def _add_link(target: zipfile.ZipFile, path: Path, name: str, info: os.stat_result) -> str:
-    """Saves the link, not what it points to."""
-    content = os.fsencode(path.readlink())
-    entry = zipfile.ZipInfo(name)
-    entry.create_system = 3
-    entry.external_attr = info.st_mode << 16
-    target.writestr(entry, content)
-    return hashlib.sha256(content).hexdigest()
-
-
-def _verify_zip(file: Path, expected: dict[str, str]) -> None:
-    """Raises `ValueError` if the zip does not contain exactly what was read."""
-    found = {}
-    with zipfile.ZipFile(file) as source:
-        for name in source.namelist():
-            digest = hashlib.sha256()
-            with source.open(name) as content:
-                while chunk := content.read(_CHUNK):
-                    digest.update(chunk)
-            found[name] = digest.hexdigest()
-    if found != expected:
-        raise ValueError("the contents of the zip do not match the original")
 
 
 def _record(action: str, result: str, engagement_id: str, detail: dict[str, str]) -> None:
@@ -380,8 +266,3 @@ def _record(action: str, result: str, engagement_id: str, detail: dict[str, str]
     except HdockError as error:
         raise JournalError(str(error)) from error
     journal.record_workspace(file, action, result, engagement_id, detail)
-
-
-def _now() -> datetime:
-    """Local time with its time zone."""
-    return datetime.now().astimezone()

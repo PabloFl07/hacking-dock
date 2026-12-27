@@ -4,7 +4,8 @@ A non-zero exit code is not an error here: the caller interprets it.
 """
 
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from hdock.constants import APP_NAME
@@ -23,18 +24,16 @@ class Result:
 
 def run(args: list[str]) -> Result:
     """Runs a program and captures both of its outputs."""
-    try:
+    with _starting(args):
         completed = subprocess.run(
             args, capture_output=True, check=False, encoding="utf-8", errors="replace"
         )
-    except (FileNotFoundError, PermissionError) as error:
-        raise _not_available(args) from error
     return Result(completed.returncode, completed.stdout, completed.stderr)
 
 
 def run_to_end(args: list[str]) -> Result:
     """Like `run`, but Ctrl+C does not cut the program short: it waits, then propagates it."""
-    try:
+    with _starting(args):
         # In another session, the terminal does not send it the signal.
         process = subprocess.Popen(
             args,
@@ -44,8 +43,6 @@ def run_to_end(args: list[str]) -> Result:
             errors="replace",
             start_new_session=True,
         )
-    except (FileNotFoundError, PermissionError) as error:
-        raise _not_available(args) from error
 
     with process:
         try:
@@ -58,7 +55,7 @@ def run_to_end(args: list[str]) -> Result:
 
 def stream(args: list[str], on_line: Callable[[str], None]) -> int:
     """Runs a program and delivers each line as soon as it comes out, stderr included."""
-    try:
+    with _starting(args):
         process = subprocess.Popen(
             args,
             stdout=subprocess.PIPE,
@@ -66,8 +63,6 @@ def stream(args: list[str], on_line: Callable[[str], None]) -> int:
             encoding="utf-8",
             errors="replace",
         )
-    except (FileNotFoundError, PermissionError) as error:
-        raise _not_available(args) from error
 
     with process:
         try:
@@ -90,10 +85,8 @@ def interactive(args: list[str]) -> int:
 
     On Ctrl+C it gets the signal too: this waits for it to finish and then propagates it.
     """
-    try:
+    with _starting(args):
         process = subprocess.Popen(args)
-    except (FileNotFoundError, PermissionError) as error:
-        raise _not_available(args) from error
 
     # It is never killed: if it runs under sudo, the system does not allow it.
     interrupted = False
@@ -117,7 +110,12 @@ def _wait_or_kill(process: subprocess.Popen[str]) -> None:
         process.wait()
 
 
-def _not_available(args: list[str]) -> HostError:
-    return HostError(
-        "Cannot run the program: {}. Check the host with: {} setup".format(args[0], APP_NAME)
-    )
+@contextmanager
+def _starting(args: list[str]) -> Iterator[None]:
+    """Raises `HostError` if the program is not installed or cannot be run."""
+    try:
+        yield
+    except (FileNotFoundError, PermissionError) as error:
+        raise HostError(
+            "Cannot run the program: {}. Check the host with: {} setup".format(args[0], APP_NAME)
+        ) from error

@@ -2,14 +2,13 @@
 
 import json
 import os
-from datetime import datetime
 from functools import partial
 from pathlib import Path, PurePath
 from typing import Any
 
 import hdock
-from hdock.core import confined, paths
-from hdock.core.errors import HdockError, JournalError
+from hdock.core import clock, confined, paths
+from hdock.core.errors import HdockError, JournalError, PodmanError
 
 RESTORED = "logs_restored"
 ACTIONS = frozenset(
@@ -50,6 +49,31 @@ def record(workspace: Path, action: str, result: str, detail: dict[str, Any]) ->
         raise JournalError(
             "Cannot write to the log {}. {}".format(workspace / MANAGEMENT_LOG, error)
         ) from error
+
+
+def record_done(workspace: Path, action: str, detail: dict[str, Any]) -> str | None:
+    """Records something that is already done. Returns a warning if part of the logs was missing."""
+    try:
+        lost = restore(workspace)
+        record(workspace, action, "ok", detail)
+    except JournalError as error:
+        raise JournalError(
+            "The action {} was done, but it was not logged.\n{}".format(action, error)
+        ) from error
+    return lost
+
+
+def record_failed(workspace: Path, action: str, failure: PodmanError) -> None:
+    """Raises `PodmanError` if there is something to add to the failure."""
+    try:
+        lost = restore(workspace)
+        record(workspace, action, "error", {"error": str(failure)})
+    except JournalError as error:
+        raise PodmanError(
+            "{}\nIn addition, the failure was not logged: {}".format(failure, error)
+        ) from failure
+    if lost is not None:
+        raise PodmanError("{}\n{}".format(failure, lost)) from failure
 
 
 def restore(workspace: Path) -> str | None:
@@ -114,13 +138,8 @@ def record_workspace(
 
 
 def _line(action: str, result: str, fields: dict[str, Any]) -> bytes:
-    entry = {"ts": _now().isoformat(timespec="seconds"), "action": action, "result": result}
+    entry = {"ts": clock.now().isoformat(timespec="seconds"), "action": action, "result": result}
     entry.update(fields)
     text = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
     # An argument that is not UTF-8 has pieces that cannot be encoded. This is how JSON does it.
     return text.encode("utf-8", errors="backslashreplace")
-
-
-def _now() -> datetime:
-    """Local time with its time zone."""
-    return datetime.now().astimezone()

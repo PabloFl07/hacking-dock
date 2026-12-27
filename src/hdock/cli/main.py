@@ -14,25 +14,25 @@ import typer
 import hdock
 from hdock.constants import APP_NAME, MAX_IMAGE_AGE_DAYS
 from hdock.core import (
+    creation,
     engagements,
     host,
     images,
+    inventory,
     metadata,
     paths,
+    readiness,
     scope,
     scope_draft,
     workspaces,
 )
 from hdock.core.documents import Problem
-from hdock.core.engagements import (
-    ActionResult,
-    EngagementStatus,
-    State,
-    UnrecordedScopeError,
-)
+from hdock.core.engagements import ActionResult
 from hdock.core.errors import HdockError, HostError, PodmanError, UsageError
 from hdock.core.host import CheckResult, Fix, Status
+from hdock.core.inventory import EngagementStatus, State
 from hdock.core.metadata import AuditDetails, Authorization, Kind
+from hdock.core.readiness import UnrecordedScopeError
 from hdock.core.scope import Checked
 from hdock.core.scope_draft import Draft
 from hdock.core.scope_versions import Change
@@ -318,14 +318,14 @@ def create(
             document = metadata.identify_document(authorization)
         audit = AuditDetails(authorization=document)
         if sys.stdin.isatty():
-            engagements.check_available(engagement_id)
+            creation.check_available(engagement_id)
             audit = _ask_audit_details(document)
-    engagement = engagements.create(engagement_id, image, description, audit, scope_content)
+    engagement = creation.create(engagement_id, image, description, audit, scope_content)
     typer.echo("Engagement: " + engagement.id)
     typer.echo("Image:      " + engagement.image_tag)
     typer.echo("Workspace:  " + str(paths.workspace_dir(engagement.id)))
     if audit is not None:
-        validation = engagements.validate(engagement.id)
+        validation = readiness.validate(engagement.id)
         if validation.problems:
             _warn("it will not start until this is complete:\n" + validation.summary)
 
@@ -429,7 +429,7 @@ def ls(
 
     With -s it takes longer, because it goes through all their files.
     """
-    statuses = engagements.list_all()
+    statuses = inventory.list_all()
     _warn_foreign_dirs()
     if not statuses:
         typer.echo(
@@ -527,7 +527,7 @@ def rm(
                 raise typer.Exit(1)
             return
         _warn("{} has no directory: only its container can be deleted.".format(engagement_id))
-    status = engagements.get_status(engagement_id)
+    status = inventory.get_status(engagement_id)
     if status.state != State.NO_CONTAINER and not yes:
         _confirm_removal(engagement_id)
     result = engagements.remove_container(engagement_id)
@@ -581,14 +581,14 @@ def _explaining_scope[Result](engagement_id: str, operation: Callable[[], Result
     _warn(change.description + ".")
     _show_change(change)
     reason = _ask_reason()
-    status = engagements.record_scope(engagement_id, reason, expected=change.sha256)
+    status = readiness.record_scope(engagement_id, reason, expected=change.sha256)
     if status.warning is not None:
         _warn(status.warning)
     return operation()
 
 
 def _show_scope(engagement_id: str) -> None:
-    status = engagements.scope_status(engagement_id)
+    status = readiness.scope_status(engagement_id)
     checked = status.checked
     if checked.scope is not None:
         for line in scope_lines(checked.scope):
@@ -611,7 +611,7 @@ def _show_scope(engagement_id: str) -> None:
 
 
 def _record_scope(engagement_id: str, reason: str) -> None:
-    status = engagements.record_scope(engagement_id, reason)
+    status = readiness.record_scope(engagement_id, reason)
     if status.change is None:
         typer.echo(
             "{}: there is nothing to record, the scope has not changed".format(engagement_id)
@@ -869,7 +869,7 @@ def _show_result(engagement_id: str, result: ActionResult, done: str, unchanged:
 
 
 def _warn_foreign_dirs() -> None:
-    for foreign in engagements.foreign_dirs():
+    for foreign in inventory.foreign_dirs():
         _warn(
             "{} is not an {} workspace ({}), so it is ignored.".format(
                 foreign.path.name, APP_NAME, foreign.reason

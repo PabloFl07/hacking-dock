@@ -82,7 +82,10 @@ def test_only_podman_and_host_import_process():
     assert files_importing(PACKAGE, "hdock.core.process") <= allowed
 
 
-@pytest.mark.parametrize("module", ["hdock.core.podman", "hdock.core.journal"])
+@pytest.mark.parametrize(
+    "module",
+    ["hdock.core.podman", "hdock.core.containers", "hdock.core.markers", "hdock.core.journal"],
+)
 def test_interfaces_do_not_skip_the_logic(module):
     """`cli` and `tui` use the operations of `core`, not the pieces they are made of.
 

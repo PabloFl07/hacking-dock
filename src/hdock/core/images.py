@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from hdock import constants
-from hdock.core import podman, tools
+from hdock.core import clock, podman, tools
 from hdock.core.errors import HdockError, PodmanError, UsageError
 
 _ID_PATTERN = re.compile(r"[0-9a-f]{4,64}")
@@ -55,25 +55,13 @@ def build(
 
     modes = tools.normalize_modes(modes)
     packages = tools.resolve_packages(modes)
-    if base_digest is None:
-        on_step("Downloading Kali")
-        podman.pull(constants.BASE_IMAGE, on_line)
-        base_digest = podman.image_digest(constants.BASE_IMAGE)
-    elif _DIGEST_PATTERN.fullmatch(base_digest) is None:
-        raise UsageError(
-            "Invalid digest: {!r}. It must be sha256: followed by 64 lowercase "
-            "hexadecimal digits.".format(base_digest)
-        )
-    else:
-        # The build itself does the download.
-        on_step("Downloading Kali")
-
-    built_at = _now().replace(microsecond=0)
+    base_digest = _resolve_base(base_digest, on_line, on_step)
+    built_at = clock.now().replace(microsecond=0)
     labels = {
-        _label("managed"): "true",
-        _label("modes"): ",".join(modes),
-        _label("base-digest"): base_digest,
-        _label("built-at"): built_at.isoformat(),
+        podman.label("managed"): "true",
+        podman.label("modes"): ",".join(modes),
+        podman.label("base-digest"): base_digest,
+        podman.label("built-at"): built_at.isoformat(),
     }
     with TemporaryDirectory(prefix=constants.APP_NAME + "-build-") as directory:
         context = Path(directory) / "context"
@@ -87,6 +75,23 @@ def build(
             on_line=handle_line,
         )
     return _tag(image_id, modes, built_at)
+
+
+def _resolve_base(
+    requested: str | None, on_line: Callable[[str], None], on_step: Callable[[str], None]
+) -> str:
+    """The digest of the Kali image to build on. Without one, that of today's, downloading it."""
+    if requested is not None and _DIGEST_PATTERN.fullmatch(requested) is None:
+        raise UsageError(
+            "Invalid digest: {!r}. It must be sha256: followed by 64 lowercase "
+            "hexadecimal digits.".format(requested)
+        )
+    on_step("Downloading Kali")
+    if requested is not None:
+        # The build itself does the download.
+        return requested
+    podman.pull(constants.BASE_IMAGE, on_line)
+    return podman.image_digest(constants.BASE_IMAGE)
 
 
 def find_latest(modes: list[str]) -> Image | None:
@@ -108,7 +113,7 @@ def is_available(image_id: str) -> bool:
     """Whether an image of hdock with that whole ID is still there, even without its tag."""
     for entry in podman.list_images():
         labels = entry.get("Labels") or {}
-        if labels.get(_label("managed")) == "true" and _full_id(entry) == image_id:
+        if labels.get(podman.label("managed")) == "true" and _full_id(entry) == image_id:
             return True
     return False
 
@@ -147,7 +152,7 @@ def select(modes: list[str] | None, reference: str | None) -> Image:
 
 def is_outdated(image: Image) -> bool:
     """Whether it is worth rebuilding before starting an engagement."""
-    return _now() - image.built_at > timedelta(days=constants.MAX_IMAGE_AGE_DAYS)
+    return clock.now() - image.built_at > timedelta(days=constants.MAX_IMAGE_AGE_DAYS)
 
 
 def _find_by_reference(reference: str) -> Image:
@@ -217,7 +222,7 @@ def _free_tag(modes: list[str], built_at: datetime) -> str:
     # Every tag counts, including those set by hand on images without labels.
     used = set()
     for entry in podman.list_images():
-        used.update(_names(entry))
+        used.update(podman.names(entry))
     first = "{}:{}-{}".format(
         constants.IMAGE_REPOSITORY, "-".join(modes), built_at.strftime("%Y.%m.%d")
     )
@@ -237,14 +242,14 @@ def _list() -> list[Image]:
 
 
 def _parse(entry: dict[str, Any]) -> list[Image]:
-    """One `Image` per tag. None if any label is missing or not valid."""
+    """One `Image` per tag. Empty if any label is missing or not valid."""
     labels = entry.get("Labels") or {}
-    if labels.get(_label("managed")) != "true":
+    if labels.get(podman.label("managed")) != "true":
         return []
     try:
-        modes = tuple(labels[_label("modes")].split(","))
-        base_digest = labels[_label("base-digest")]
-        built_at = datetime.fromisoformat(labels[_label("built-at")])
+        modes = tuple(labels[podman.label("modes")].split(","))
+        base_digest = labels[podman.label("base-digest")]
+        built_at = datetime.fromisoformat(labels[podman.label("built-at")])
     except (KeyError, ValueError):
         return []
     if built_at.tzinfo is None:
@@ -252,7 +257,7 @@ def _parse(entry: dict[str, Any]) -> list[Image]:
 
     images = []
     prefix = _full_name(constants.IMAGE_REPOSITORY + ":")
-    for name in _names(entry):
+    for name in podman.names(entry):
         if name.startswith(prefix):
             images.append(
                 Image(
@@ -271,20 +276,6 @@ def _full_id(entry: dict[str, Any]) -> str:
     return "sha256:" + entry["Id"].removeprefix("sha256:")
 
 
-def _names(entry: dict[str, Any]) -> list[str]:
-    # Podman omits the key for untagged images.
-    return entry.get("Names") or []
-
-
 def _full_name(tag: str) -> str:
     """Name under which Podman stores a local image."""
     return "localhost/" + tag
-
-
-def _label(name: str) -> str:
-    return constants.LABEL_PREFIX + "." + name
-
-
-def _now() -> datetime:
-    """Local time with its time zone."""
-    return datetime.now().astimezone()

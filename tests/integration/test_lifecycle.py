@@ -130,7 +130,7 @@ def test_foreign_container_is_not_touched(cli, podman, args):
     """A container with an hdock name but created by something else is left alone.
 
     Case: `rm` deletes a user's container that only matches by name.
-    Affects: core.engagements
+    Affects: core.containers.find
     How: container `hdock-lab-x` running and without the engagement label.
     """
     podman.add_container("hdock-lab-x", {"io.hdock.managed": "true"}, "running")
@@ -164,7 +164,7 @@ def test_list_shows_every_state_in_order(cli, podman, image, workspaces):
     """`ls` shows every engagement with its state, sorted by id.
 
     Case: an engagement without a container or a workspace drops off the list and is forgotten.
-    Affects: core.engagements.list_all, cli.ls
+    Affects: core.inventory.list_all, cli.ls
     How: one engagement in each state, a half-made hidden directory and a container
         launched by hand from an hdock image.
     """
@@ -194,7 +194,7 @@ def test_list_asks_podman_once(cli, podman, image):
     """`ls` makes a single call to Podman, however many engagements there are.
 
     Case: one query per engagement makes `ls` take seconds.
-    Affects: core.engagements.list_all
+    Affects: core.inventory.list_all
     How: three engagements; the commands `ls` issues are counted.
     """
     for name in ("lab-a", "lab-b", "lab-c"):
@@ -240,7 +240,7 @@ def test_damaged_engagement_does_not_hide_the_others(cli, lab, workspaces, damag
     """With a damaged engagement.yaml, `ls` warns and shows the others (R20).
 
     Case: a badly hand-edited file stops the user from seeing any engagement.
-    Affects: core.engagements.list_all
+    Affects: core.inventory.list_all
     How: broken or empty YAML, missing field, another version, and invalid type, id, text
         and dates, next to a healthy engagement.
     """

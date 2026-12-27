@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from hdock.core import engagements
+from hdock.core import containers, creation, markers
 from hdock.core.process import Result
 
 
@@ -38,7 +38,7 @@ def test_foreign_folders_do_not_hide_the_workspaces(cli, podman, lab, command):
     """With foreign directories, listings show the rest and warn about them (R20).
 
     Case: a backup with uppercase letters in its name hides every workspace.
-    Affects: core.engagements.list_all, core.workspaces.list_all, cli.main
+    Affects: core.inventory.list_all, core.workspaces.list_all, cli.main
     How: directories with valid and invalid names, a loose file and a hidden directory.
     """
     for name in ("Old-notes", "backup", ".create-abc"):
@@ -101,7 +101,7 @@ def test_foreign_folder_is_refused(interactive, podman, lab, snapshot, command, 
     """No command uses or deletes a foreign directory, and the error says which one and why.
 
     Case: a directory hdock did not create is deleted or worked on.
-    Affects: core.engagements, core.workspaces
+    Affects: core.inventory, core.engagements, core.workspaces
     How: workspace without its marker, with and without a container.
     """
     (lab / ".hdock").unlink()
@@ -206,7 +206,7 @@ def test_foreign_folder_with_container_is_listed(cli, podman, lab):
     """A container with a foreign directory stays in view.
 
     Case: the container is forgotten because `ls` ignores the directory with its name.
-    Affects: core.engagements.list_all
+    Affects: core.inventory.list_all
     How: workspace without a marker, with a container.
     """
     (lab / ".hdock").unlink()
@@ -217,7 +217,7 @@ def test_copy_does_not_block_the_original(cli, lab):
     """Copying a workspace under another name does not affect the original.
 
     Case: making a backup prevents work from going on.
-    Affects: core.engagements
+    Affects: core.inventory
     How: full copy next to the original.
     """
     shutil.copytree(lab, lab.parent / "lab-copy")
@@ -250,7 +250,7 @@ def test_damaged_metadata_keeps_the_workspace_yours(interactive, podman, lab, is
     """With a damaged engagement.yaml, the workspace shows its date and can be archived or deleted.
 
     Case: a mistake while editing the data leaves a directory hdock can no longer manage.
-    Affects: core.engagements.list_all, core.workspaces
+    Affects: core.inventory.list_all, core.workspaces
     How: broken YAML and no container, created 400 days ago; then, archive and delete.
     """
     clock.advance(days=400)
@@ -270,7 +270,7 @@ def test_linked_workspace_can_be_used(cli, lab, isolated_home):
     """A workspace moved to another disk and linked keeps working.
 
     Case: a large workspace can no longer be used after moving it.
-    Affects: core.engagements.list_all, core.engagements.start
+    Affects: core.inventory.list_all, core.engagements.start
     How: the directory is moved out and a link is left in its place.
     """
     moved = isolated_home / "other-disk"
@@ -286,7 +286,7 @@ def test_restored_archive_is_recognized(interactive, podman, lab, isolated_home)
     """A zip extracted in its place becomes a workspace again.
 
     Case: what was archived cannot be used, consulted or deleted again with hdock.
-    Affects: core.workspaces.archive, core.engagements.list_all, core.engagements.start
+    Affects: core.workspaces.archive, core.inventory.list_all, core.engagements.start
     How: archive and delete, extract with unzip, list and start.
     """
     podman.containers.clear()
@@ -301,21 +301,26 @@ def test_restored_archive_is_recognized(interactive, podman, lab, isolated_home)
     assert podman.container("lab-one")["State"] == "running"
 
 
-@pytest.mark.parametrize("step", ["_fill_workspace", "_write_marker", "_create_container"])
-def test_failure_at_any_step_leaves_nothing(cli, podman, image, workspaces, monkeypatch, step):
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [(creation, "_fill_workspace"), (markers, "write"), (containers, "create")],
+)
+def test_failure_at_any_step_leaves_nothing(
+    cli, podman, image, workspaces, monkeypatch, module, step
+):
     """If `create` fails at any step, nothing is left, not even the marker.
 
     Case: a half-made directory is left that hdock recognizes as its own.
-    Affects: core.engagements.create
+    Affects: core.creation.create
     How: disk full at the end of each step.
     """
-    original = getattr(engagements, step)
+    original = getattr(module, step)
 
     def fail(*args):
         original(*args)
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(engagements, step, fail)
+    monkeypatch.setattr(module, step, fail)
     assert cli("create", "lab-one", "--modes", "light").code == 1
     assert list(workspaces.iterdir()) == []
     assert podman.containers == []

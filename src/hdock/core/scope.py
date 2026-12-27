@@ -12,8 +12,9 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from hdock.core import documents, paths, urls
-from hdock.core.documents import Report, Table, shown
+from hdock.core.documents import Report, Table
 from hdock.core.errors import HdockError
+from hdock.core.safe_text import shown
 
 FILE_NAME = "scope.yaml"
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -118,11 +119,9 @@ def read_prepared(file: Path) -> bytes:
         content = documents.read_bytes(paths.user_file(file))
     except HdockError as error:
         raise HdockError("Cannot use {}: {}".format(file, error)) from error
-    problems = check(content, audit=False).report.problems
-    if problems:
-        lines = ["Cannot use {} until this is fixed:".format(file)]
-        lines.extend("  " + str(problem) for problem in problems)
-        raise HdockError("\n".join(lines))
+    report = check(content, audit=False).report
+    if report.problems:
+        raise HdockError("Cannot use {} until this is fixed:\n{}".format(file, report.listing))
     return content
 
 
@@ -335,8 +334,10 @@ def _contains(outer: Target, inner: Target) -> bool:
         return False
     if outer.type != TargetType.DOMAIN:
         return outer.value == inner.value
-    outer_name = _domain(outer.value)
-    inner_name = _domain(inner.value)
+    return _domain_contains(_domain(outer.value), _domain(inner.value))
+
+
+def _domain_contains(outer_name: str, inner_name: str) -> bool:
     if outer_name == inner_name:
         return True
     parent = outer_name.removeprefix(_ANY_SUBDOMAIN)

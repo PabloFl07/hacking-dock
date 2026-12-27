@@ -47,7 +47,7 @@ def test_new_build_does_not_replace_the_previous_one(real, image):
     """Another build does not change the tag or the earlier containers (R6, R21).
 
     Case: an engagement in progress silently starts using other tools.
-    Affects: core.images.build, core.engagements.create
+    Affects: core.images.build, core.creation.create
     How: engagement created, second build with cache and later start.
     """
     tag = image["RepoTags"][0]

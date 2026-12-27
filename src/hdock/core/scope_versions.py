@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hdock.core import confined, documents, journal
+from hdock.core import confined, journal
 from hdock.core.errors import HdockError
+from hdock.core.safe_text import printable
 
 _DIRECTORY = "logs/scope"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -82,16 +83,23 @@ def keep(workspace: Path, content: bytes) -> str:
 
 
 def record(workspace: Path, previous: str | None, digest: str, reason: str | None) -> None:
-    detail = {"previous": previous, "sha256": digest, "reason": reason}
-    journal.record(workspace, "scope", "ok", detail)
+    journal.record(workspace, "scope", "ok", detail(previous, digest, reason))
+
+
+def keep_and_record(workspace: Path, change: Change, reason: str | None) -> None:
+    """For a scope that is already in its place."""
+    keep(workspace, change.content)
+    record(workspace, change.previous, change.sha256, reason)
+
+
+def detail(previous: str | None, digest: str, reason: str | None) -> dict[str, Any]:
+    """What the log says of a version."""
+    return {"previous": previous, "sha256": digest, "reason": reason}
 
 
 def _recorded(entry: dict[str, Any]) -> str | None:
     """The SHA-256 in a line of the log, which the container can write to."""
-    detail = entry.get("detail")
-    if not isinstance(detail, dict):
-        return None
-    digest = detail.get("sha256")
+    digest = _detail_of(entry).get("sha256")
     if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
         return None
     return digest
@@ -99,11 +107,15 @@ def _recorded(entry: dict[str, Any]) -> str | None:
 
 def _lost_log(entry: dict[str, Any]) -> bool:
     """Whether the lines before that one are gone, and not only other files."""
-    detail = entry.get("detail")
-    if not isinstance(detail, dict):
-        return False
-    missing = detail.get("missing")
+    missing = _detail_of(entry).get("missing")
     return isinstance(missing, list) and journal.MANAGEMENT_LOG in missing
+
+
+def _detail_of(entry: dict[str, Any]) -> dict[str, Any]:
+    found = entry.get("detail")
+    if isinstance(found, dict):
+        return found
+    return {}
 
 
 def _copy(workspace: Path, digest: str) -> bytes | None:
@@ -127,4 +139,4 @@ def _digest(content: bytes) -> str:
 
 def _lines(content: bytes) -> list[str]:
     text = content.decode("utf-8", errors="replace")
-    return [documents.printable(line) for line in text.removesuffix("\n").split("\n")]
+    return [printable(line) for line in text.removesuffix("\n").split("\n")]

@@ -6,8 +6,6 @@ The container can write to them, so nothing in them is taken for granted.
 import errno
 import os
 import secrets
-import stat
-import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -15,14 +13,12 @@ from typing import Any
 
 import yaml
 
+from hdock.core import confined
 from hdock.core.errors import HdockError
+from hdock.core.safe_text import MAX_SHOWN, NOT_SHOWABLE, is_showable, shown
 
 # Far more than anyone writes by hand: it only avoids filling the memory.
 _MAX_SIZE = 1_000_000
-_MAX_SHOWN = 60
-
-# What to say of a text that is not `is_showable`.
-NOT_SHOWABLE = "has control characters, which could change the terminal"
 
 
 @dataclass(frozen=True)
@@ -59,6 +55,11 @@ class Report:
 
     def warn(self, field: str, text: str) -> None:
         self.warnings.append(Problem(self.file, field, text))
+
+    @property
+    def listing(self) -> str:
+        """The problems, one per line."""
+        return "\n".join("  " + str(problem) for problem in self.problems)
 
 
 class Table:
@@ -212,13 +213,19 @@ def read(file: Path) -> dict[Any, Any]:
 def read_bytes(file: Path) -> bytes:
     """Raises `HdockError` if it is not a regular file."""
     try:
-        return _read_regular(file)
+        with confined.open_regular(file, os.O_RDONLY) as descriptor:
+            content = confined.read_up_to(descriptor, _MAX_SIZE)
+    except confined.NotRegularError as error:
+        raise HdockError(error.strerror) from error
     except FileNotFoundError as error:
         raise HdockError("it is missing") from error
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise HdockError("it is a link, not a regular file") from error
         raise HdockError("it cannot be read: {}".format(error.strerror)) from error
+    if content is None:
+        raise HdockError("it is too large")
+    return content
 
 
 def parse(content: bytes) -> dict[Any, Any]:
@@ -265,48 +272,8 @@ def write_bytes(file: Path, content: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def is_showable(text: str) -> bool:
-    """Whether it can be written to the terminal as it is. Line breaks and tabs are fine."""
-    for character in text:
-        # Cs: half a character, which cannot be written anywhere.
-        if unicodedata.category(character) in ("Cc", "Cs") and character not in "\n\t":
-            return False
-    return True
-
-
-def shown(value: str) -> str:
-    """A text of the file to put in a message: short, and without control characters."""
-    if len(value) > _MAX_SHOWN:
-        value = value[:_MAX_SHOWN] + "…"
-    return repr(value)
-
-
-def printable(line: str) -> str:
-    """A whole line of the file, with its control characters visible instead of working."""
-    pieces = []
-    for character in line:
-        if character.isprintable():
-            pieces.append(character)
-        else:
-            pieces.append(repr(character)[1:-1])
-    return "".join(pieces)
-
-
-def _read_regular(file: Path) -> bytes:
-    # Checked once open: the container could change the file in between. Opening a pipe would
-    # block without O_NONBLOCK.
-    descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    with os.fdopen(descriptor, "rb") as source:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise HdockError("it is not a regular file")
-        content = source.read(_MAX_SIZE + 1)
-    if len(content) > _MAX_SIZE:
-        raise HdockError("it is too large")
-    return content
-
-
 def _key_name(key: Any) -> str:
-    if isinstance(key, str) and key.isprintable() and 0 < len(key) <= _MAX_SHOWN:
+    if isinstance(key, str) and key.isprintable() and 0 < len(key) <= MAX_SHOWN:
         return key
     return shown(str(key))
 

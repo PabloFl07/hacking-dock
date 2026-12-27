@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from hdock.core import paths, workspaces
+from hdock.core import paths, zips
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def test_deletion_frees_the_name(cli, finished, workspaces):
     """After deleting a workspace, its name can be used again and there is a record of it.
 
     Case: leftovers remain and `create` keeps saying the name is taken.
-    Affects: core.workspaces.delete, core.engagements.create
+    Affects: core.workspaces.delete, core.creation.create
     How: confirmed deletion, general log and new engagement with the same id.
     """
     result = cli("rm", "lab-one", "--data", answers="lab-one\n", terminal=True)
@@ -192,7 +192,7 @@ def test_bad_archive_is_discarded(cli, finished, downloads, snapshot, monkeypatc
     Affects: core.workspaces.archive
     How: disk full or Ctrl+C while saving a file, and other contents in the zip once written.
     """
-    original = workspaces._add_file
+    original = zips._add_file
 
     def add(target, path, name):
         if failure == "write":
@@ -205,7 +205,7 @@ def test_bad_archive_is_discarded(cli, finished, downloads, snapshot, monkeypatc
         add(target, path, name)
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    monkeypatch.setattr(workspaces, "_add_file", add_wrong)
+    monkeypatch.setattr(zips, "_add_file", add_wrong)
     before = snapshot(finished)
     result = cli("archive", "lab-one", answers="lab-one\n", terminal=True)
     assert result.code != 0

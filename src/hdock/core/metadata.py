@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from hdock.core import documents, paths
-from hdock.core.documents import Report, Table, shown
+from hdock.core.documents import Report, Table
 from hdock.core.errors import HdockError, UsageError
+from hdock.core.safe_text import NOT_SHOWABLE, is_showable, shown
 from hdock.core.scope import is_ip, is_mac
 
 FILE_NAME = "engagement.yaml"
@@ -157,8 +158,8 @@ def identify_document(file: Path) -> Authorization:
 
 def parse_text(text: str) -> str:
     """Raises `UsageError` if hdock would not accept it when reading the file."""
-    if not documents.is_showable(text):
-        raise UsageError("{} {}".format(shown(text), documents.NOT_SHOWABLE))
+    if not is_showable(text):
+        raise UsageError("{} {}".format(shown(text), NOT_SHOWABLE))
     return text
 
 
@@ -237,29 +238,37 @@ def _check_ready(table: Table, kind: Kind, report: Report) -> None:
     It reads the fields again, instead of an `Engagement`, because there may not be one: what is
     damaged has to be told along with what is missing.
     """
-    dates = table.table("dates")
-    authorization = table.table("authorization")
     if kind == Kind.AUDIT:
-        for place, key in (
-            (table, "client"),
-            *((authorization, key) for key in _TABLES["authorization"]),
-        ):
-            value = place.text(key)
-            if value is None or not value.strip():
-                report.problem(place.path(key), "is required in an audit")
-        for key in ("start", "expected_end"):
-            if dates.day(key) is None:
-                report.problem(dates.path(key), "is required in an audit")
+        _check_required(table, report)
+    dates = table.table("dates")
     start = dates.day("start")
     end = dates.day("expected_end")
     if start is not None and end is not None and end < start:
         report.problem(dates.path("expected_end"), "is before the start")
+    authorization = table.table("authorization")
     digest = authorization.text("sha256")
     if digest is not None and _SHA256.fullmatch(digest) is None:
         report.problem(
             authorization.path("sha256"), "must be 64 hexadecimal digits: {}".format(shown(digest))
         )
-    source = table.table("source")
+    _check_source(table.table("source"), report)
+
+
+def _check_required(table: Table, report: Report) -> None:
+    """What an audit cannot do without."""
+    authorization = table.table("authorization")
+    texts = [(table, "client"), *((authorization, key) for key in _TABLES["authorization"])]
+    for place, key in texts:
+        value = place.text(key)
+        if value is None or not value.strip():
+            report.problem(place.path(key), "is required in an audit")
+    dates = table.table("dates")
+    for key in ("start", "expected_end"):
+        if dates.day(key) is None:
+            report.problem(dates.path(key), "is required in an audit")
+
+
+def _check_source(source: Table, report: Report) -> None:
     for key, is_valid in (("ips", is_ip), ("macs", is_mac)):
         for value in source.texts(key):
             if not is_valid(value):

@@ -13,8 +13,8 @@ from fake_podman import FakePodman
 from real_podman import clean_podman, image, light_image, real  # noqa: F401
 
 from hdock.cli import main
-from hdock.core import engagements, host, images, journal, process
-from hdock.core import workspaces as workspaces_module
+from hdock.core import clock as clock_module
+from hdock.core import host, process
 
 _FORBIDDEN = {"podman", "sudo", "pacman"}
 _REAL_POPEN = subprocess.Popen
@@ -92,8 +92,7 @@ def clock(monkeypatch):
             self.now += timedelta(**amount)
 
     fixed = Clock()
-    for module in (images, engagements, journal, workspaces_module):
-        monkeypatch.setattr(module, "_now", lambda: fixed.now)
+    monkeypatch.setattr(clock_module, "now", lambda: fixed.now)
     return fixed
 
 

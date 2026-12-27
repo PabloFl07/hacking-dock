@@ -124,7 +124,7 @@ def test_differences_do_not_reach_the_terminal_as_codes(workspace):
     """Control characters are shown, not obeyed.
 
     Case: a line written from the container deletes from the screen the target it adds.
-    Affects: core.scope_versions.Change, core.documents.printable
+    Affects: core.scope_versions.Change, core.safe_text.printable
     How: a comment with an escape sequence, a carriage return and a byte that is not UTF-8.
     """
     recorded(workspace, OLD)

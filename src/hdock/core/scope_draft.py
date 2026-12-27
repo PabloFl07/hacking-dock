@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from hdock.constants import APP_NAME
-from hdock.core import documents, engagements, host, journal, paths, scope, scope_versions
+from hdock.core import documents, host, journal, paths, readiness, scope, scope_versions
 from hdock.core.errors import HdockError, JournalError
 from hdock.core.scope import Checked
 from hdock.core.scope_versions import Change
@@ -65,7 +65,7 @@ class Draft:
 @contextmanager
 def open_draft(engagement_id: str) -> Iterator[Draft]:
     """The copy is deleted on leaving, whatever happens."""
-    status = engagements.scope_status(engagement_id)
+    status = readiness.scope_status(engagement_id)
     if status.checked.content is None:
         raise HdockError(
             "Cannot edit {}: {}".format(status.file, status.checked.report.problems[0])

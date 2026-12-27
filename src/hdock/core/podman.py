@@ -196,6 +196,17 @@ def open_shell(container_id: str, environment: dict[str, str]) -> None:
     process.interactive(["podman", *args])
 
 
+def label(name: str) -> str:
+    """Full name of one of hdock's labels."""
+    return constants.LABEL_PREFIX + "." + name
+
+
+def names(entry: dict[str, Any]) -> list[str]:
+    """The names of an entry of `list_images` or `list_containers`."""
+    # Podman omits the key for untagged images.
+    return entry.get("Names") or []
+
+
 def _output(args: list[str], result: process.Result) -> str:
     if result.exit_code != 0:
         raise PodmanError(

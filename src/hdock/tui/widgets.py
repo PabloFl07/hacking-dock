@@ -9,8 +9,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import DataTable, Input, Label, Static
 
-from hdock.core.engagements import EngagementStatus, State
 from hdock.core.images import Image
+from hdock.core.inventory import EngagementStatus, State
 from hdock.core.workspaces import Workspace
 from hdock.text import DATE_FORMAT, ago, file_size
 

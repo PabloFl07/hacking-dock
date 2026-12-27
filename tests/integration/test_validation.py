@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from hdock.core import engagements
+from hdock.core import readiness, scope
 
 
 def edit(workspace, **changes):
@@ -17,10 +17,10 @@ def test_new_lab_is_valid(cli, lab):
     """What `create` writes passes hdock's own validation, and the lab starts.
 
     Case: the template of the scope has a mistake, and every new engagement is born broken.
-    Affects: core.engagements.create, core.engagements.validate, resources/workspace
+    Affects: core.creation.create, core.readiness.validate, resources/workspace
     How: a lab just created; its scope is empty, which is only a warning.
     """
-    found = engagements.validate("lab-one")
+    found = readiness.validate("lab-one")
     assert found.problems == ()
     assert [(item.file, item.field) for item in found.warnings] == [("scope.yaml", "targets")]
     assert found.engagement.kind == "lab"
@@ -45,23 +45,23 @@ def test_examples_of_the_template_are_valid(lab):
     text = text.replace("timezone:     # ", "timezone: ")
     file.write_text(text, encoding="utf-8")
     edit(lab, type="audit")
-    found = engagements.validate("lab-one")
+    found = readiness.validate("lab-one")
     assert [str(item) for item in found.problems if item.file == "scope.yaml"] == []
     assert len(found.scope.targets) == 2
-    assert found.scope.window.days == engagements.scope.DAYS
+    assert found.scope.window.days == scope.DAYS
 
 
 def test_problems_of_both_files_come_together(lab):
     """A single check tells what is wrong in both files.
 
     Case: the scope is only looked at once the other file is right.
-    Affects: core.engagements.validate
+    Affects: core.readiness.validate
     How: an audit without any of its data, with a typo in the scope.
     """
     edit(lab, type="audit")
     with (lab / "scope.yaml").open("a", encoding="utf-8") as file:
         file.write("exluded: []\n")
-    found = engagements.validate("lab-one")
+    found = readiness.validate("lab-one")
     places = {(item.file, item.field) for item in found.problems}
     assert {
         ("engagement.yaml", "client"),

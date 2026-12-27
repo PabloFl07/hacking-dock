@@ -22,10 +22,20 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Input, Static
 
 from hdock.constants import APP_NAME
-from hdock.core import engagements, images, paths, tools, workspaces
-from hdock.core.engagements import ActionResult, EngagementStatus, ForeignDir, State
+from hdock.core import (
+    clock,
+    creation,
+    engagements,
+    images,
+    inventory,
+    paths,
+    tools,
+    workspaces,
+)
+from hdock.core.engagements import ActionResult
 from hdock.core.errors import HdockError, HostError
 from hdock.core.images import Image
+from hdock.core.inventory import EngagementStatus, ForeignDir, State
 from hdock.core.workspaces import Archive, Workspace
 from hdock.text import image_size
 from hdock.tui.build import Build, BuildPanel
@@ -237,11 +247,11 @@ class MainScreen(Screen[None]):
         try:
             rows = [
                 _Row(status, _short_path(paths.workspace_dir(status.id)))
-                for status in engagements.list_all()
+                for status in inventory.list_all()
             ]
             foreign = []
             if with_foreign:
-                foreign = engagements.foreign_dirs()
+                foreign = inventory.foreign_dirs()
             workspaces_dir = _short_path(paths.load_settings().workspaces_dir)
             self.post_message(
                 self.Loaded(rows, images.list_all(), workspaces_dir, foreign, settled)
@@ -261,7 +271,7 @@ class MainScreen(Screen[None]):
         self._images = event.images
         self._workspaces_dir = event.workspaces_dir
         self._read_ended(event.settled)
-        now = _now()
+        now = clock.now()
         self.query_one("#images-panel", ListPanel).fill(
             [_image_cells(image, now) for image in event.images]
         )
@@ -448,7 +458,7 @@ class MainScreen(Screen[None]):
         if not self._ready:
             return
         if self._images:
-            screen = NewScreen(self._images, self._workspaces_dir, _now(), self._create)
+            screen = NewScreen(self._images, self._workspaces_dir, clock.now(), self._create)
             self.app.push_screen(screen, self._new_closed)
         elif self.is_building():
             message = "There are no images yet. Wait for the build to end."
@@ -470,7 +480,7 @@ class MainScreen(Screen[None]):
 
     def _create(self, dialog: NewScreen, engagement_id: str, image: Image, text: str) -> None:
         def operation(engagement_id: str) -> ActionResult:
-            engagements.create(engagement_id, image, text)
+            creation.create(engagement_id, image, text)
             return ActionResult(changed=True)
 
         def report(action: _Action) -> None:
@@ -951,8 +961,3 @@ def _write_archive(archive: Archive) -> None:
             "Warning: a zip cannot hold these names, so they are written like this: "
             + ", ".join(archive.renamed)
         )
-
-
-def _now() -> datetime:
-    """Local time with its time zone."""
-    return datetime.now().astimezone()

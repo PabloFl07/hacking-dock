@@ -3,7 +3,7 @@
 import asyncio
 import zipfile
 
-from hdock.core import engagements, paths
+from hdock.core import inventory, paths
 from hdock.tui.app import HdockApp
 
 
@@ -11,7 +11,7 @@ def test_tui_shows_what_the_cli_created(cli, podman, lab):
     """The TUI shows the engagements and images there are, and changes nothing.
 
     Case: it reads a field that `core` does not fill in like that, or starts something on opening.
-    Affects: tui.main_screen, core.engagements, core.images, core.workspaces
+    Affects: tui.main_screen, core.inventory, core.images, core.workspaces
     How: a newly created engagement, next to a directory that is not hdock's.
     """
     (lab.parent / "backup").mkdir()
@@ -45,7 +45,7 @@ def test_engagement_created_from_the_tui(cli, podman, lab, workspaces):
     """An engagement created in the TUI is the same as one created with the CLI.
 
     Case: the TUI passes the image or the description wrong, or hides why it failed.
-    Affects: tui.main_screen, tui.dialogs, core.engagements.create
+    Affects: tui.main_screen, tui.dialogs, core.creation.create
     How: an ID that already exists, whose error comes from `core`, and then a free one.
     """
 
@@ -71,7 +71,7 @@ def test_engagement_created_from_the_tui(cli, podman, lab, workspaces):
             return app._main.query_one("#engagements").selected
 
     assert asyncio.run(run()) == "lab-one2"
-    created = engagements.get_status("lab-one2").engagement
+    created = inventory.get_status("lab-one2").engagement
     assert created.description == "SMB"
     assert created.image_tag == "hdock:light-2026.12.22"
     assert podman.container("lab-one2")["State"] == "created"

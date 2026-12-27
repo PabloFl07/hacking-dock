@@ -27,7 +27,7 @@ def test_damaged_engagement_does_not_hide_the_others(cli, lab, damage, tmp_path)
     """With a file that breaks the YAML library, the others are listed and that one can go.
 
     Case: a program in one container leaves every engagement out of reach.
-    Affects: core.documents.parse, core.engagements.list_all
+    Affects: core.documents.parse, core.inventory.list_all
     How: a value that does not fit its tag; then `ls`, `start`, `archive` and `rm`.
     """
     damage("engagement.yaml", "status: open", "status: !!bool potato")

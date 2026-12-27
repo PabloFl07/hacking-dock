@@ -57,7 +57,7 @@ def test_start_asks_about_the_scope_first(cli, podman, running, actions, answer)
 
     Case: the engagement can never be started again, cancelling hides that the logs are gone, or
         the user is told about a change by hand that nobody made.
-    Affects: cli.start, core.engagements.start, core.engagements.record_scope
+    Affects: cli.start, core.engagements.start, core.readiness.record_scope
     How: a stopped container without logs/, with a reason and with an empty one.
     """
     cli("stop", "lab-one")
@@ -80,7 +80,7 @@ def test_command_of_the_error_makes_it_work_again(cli, running, actions):
     """Without a terminal, `start` refuses, and the command it shows is enough.
 
     Case: from the TUI or a script there is no way out.
-    Affects: core.engagements.UnrecordedScopeError, core.engagements.record_scope, cli.scope
+    Affects: core.engagements.UnrecordedScopeError, core.readiness.record_scope, cli.scope
     How: `start` without logs/, the command and `start` again.
     """
     shutil.rmtree(running / "logs")
@@ -178,7 +178,7 @@ def test_showing_the_scope_creates_nothing(cli, running, snapshot):
     """`hdock scope` works without logs, and leaves everything as it was.
 
     Case: looking at the scope fails, or hides that the logs were deleted.
-    Affects: core.engagements.scope_status, cli.scope
+    Affects: core.readiness.scope_status, cli.scope
     How: without logs/, comparing the whole workspace.
     """
     shutil.rmtree(running / "logs")
@@ -193,7 +193,7 @@ def test_new_engagement_has_lost_nothing(lab, actions):
     """Creating an engagement does not say that its logs were missing.
 
     Case: every log begins with a loss that never happened, and the real ones go unnoticed.
-    Affects: core.engagements.create
+    Affects: core.creation.create
     How: a new lab.
     """
     assert actions() == ["create", "scope"]

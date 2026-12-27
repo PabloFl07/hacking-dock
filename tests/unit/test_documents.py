@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from hdock.core import documents
+from hdock.core import documents, safe_text
 from hdock.core.errors import HdockError
 
 
@@ -125,11 +125,11 @@ def test_messages_do_not_carry_control_characters(file):
     """What a message shows of the file cannot change the terminal.
 
     Case: a key with an escape sequence clears the screen or hides the message.
-    Affects: core.documents.Table.unknown, core.documents.shown
+    Affects: core.documents.Table.unknown, core.safe_text.shown
     How: an unknown key with an escape, and a very long value.
     """
     file.write_text('"\\e[2Jx": 1\n', encoding="utf-8")
     table = documents.Table(documents.read(file), "", documents.Report("data.yaml"))
     [name] = table.unknown(())
     assert "\x1b" not in name
-    assert len(documents.shown("a" * 5000)) < 100
+    assert len(safe_text.shown("a" * 5000)) < 100

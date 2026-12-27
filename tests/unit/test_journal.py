@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import hdock
-from hdock.core import journal
+from hdock.core import clock, journal
 from hdock.core.errors import JournalError
 
 
@@ -14,7 +14,7 @@ def workspace(tmp_path, monkeypatch):
     (tmp_path / "logs").mkdir()
     zone = timezone(timedelta(hours=1))
     moment = datetime(2026, 12, 22, 13, 40, 0, 987654, tzinfo=zone)
-    monkeypatch.setattr(journal, "_now", lambda: moment)
+    monkeypatch.setattr(clock, "now", lambda: moment)
     monkeypatch.setattr(hdock, "version", lambda: "0.0.1")
     return tmp_path
 
@@ -145,7 +145,7 @@ def test_clock_includes_time_zone():
     """The time in the log carries the host's time zone.
 
     Case: times without a zone, which cannot be compared with those in commands.jsonl.
-    Affects: core.journal._now
+    Affects: core.clock.now
     How: the real time is requested and its zone is checked.
     """
-    assert journal._now().utcoffset() is not None
+    assert clock.now().utcoffset() is not None

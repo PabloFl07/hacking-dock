@@ -2,8 +2,8 @@
 
 from datetime import timedelta
 
-from hdock.core.documents import printable
 from hdock.core.images import Image
+from hdock.core.safe_text import printable
 from hdock.core.scope import Scope, Target, Window
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"

@@ -52,7 +52,7 @@ def test_complete_audit_starts(cli, podman, audit, document, prepared):
     """With its data, its document and its scope, an audit starts without editing anything.
 
     Case: something that was answered is not stored, or is asked for again on starting.
-    Affects: cli.create, core.engagements.create, core.engagements.start
+    Affects: cli.create, core.creation.create, core.engagements.start
     How: the document and the scope as options, and the rest answered.
     """
     result = audit("--authorization", str(document), "--scope", str(prepared), answers=ANSWERS)
@@ -97,7 +97,7 @@ def test_incomplete_audit_is_created_and_explained(cli, podman, audit, terminal)
 
     Case: a script waits forever for an answer, or the user finds out what was missing on the
         day of the audit.
-    Affects: cli.create, core.engagements.validate
+    Affects: cli.create, core.readiness.validate
     How: Enter to every question, and no terminal; then `start`, which says the same.
     """
     answers = [""] * 6
@@ -207,7 +207,7 @@ def test_taken_id_is_told_before_asking(audit):
     """With an ID in use, nothing is asked.
 
     Case: six answers are typed to find out that the name was taken.
-    Affects: cli.create, core.engagements.check_available
+    Affects: cli.create, core.creation.check_available
     How: the same audit twice.
     """
     audit(terminal=False)

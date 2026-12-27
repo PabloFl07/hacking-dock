@@ -19,13 +19,17 @@ _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _REGULAR = os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
+class NotRegularError(OSError):
+    """There is something, but it is not a file: a directory, a pipe..."""
+
+
 def append(workspace: Path, name: str, content: bytes) -> None:
     """Adds to a file in one go, creating it if it is missing. Its directory has to exist."""
     path = PurePath(name)
     with (
         _errors(workspace / path),
         _directory(workspace, path.parent) as directory,
-        _regular(directory, path.name, os.O_WRONLY | os.O_APPEND | os.O_CREAT) as descriptor,
+        open_regular(path.name, os.O_WRONLY | os.O_APPEND | os.O_CREAT, directory) as descriptor,
     ):
         _write(descriptor, content)
 
@@ -39,7 +43,8 @@ def replace(workspace: Path, name: str, content: bytes) -> None:
         _directory(workspace, path.parent, create=True) as directory,
     ):
         try:
-            with _regular(directory, temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as descriptor:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            with open_regular(temporary, flags, directory) as descriptor:
                 _write(descriptor, content)
             os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
         except BaseException:
@@ -54,14 +59,14 @@ def read(workspace: Path, name: str, max_size: int) -> bytes | None:
         try:
             with (
                 _directory(workspace, path.parent) as directory,
-                _regular(directory, path.name, os.O_RDONLY) as descriptor,
+                open_regular(path.name, os.O_RDONLY, directory) as descriptor,
             ):
-                if os.fstat(descriptor).st_size > max_size:
-                    raise HdockError("{} is too large".format(workspace / path))
-                with os.fdopen(descriptor, "rb", closefd=False) as source:
-                    return source.read(max_size)
+                content = read_up_to(descriptor, max_size)
         except FileNotFoundError:
             return None
+    if content is None:
+        raise HdockError("{} is too large".format(workspace / path))
+    return content
 
 
 def exists(workspace: Path, name: str) -> bool:
@@ -86,6 +91,31 @@ def make_directory(workspace: Path, name: str) -> bool:
             created = _make_directory(directory, path.name)
         with _directory(workspace, path):
             return created
+
+
+@contextmanager
+def open_regular(name: str | Path, flags: int, directory: int | None = None) -> Iterator[int]:
+    """The descriptor of a file. Raises `OSError` if it is a link, or not a regular file.
+
+    `directory` is the descriptor of the one it is in. Without it, `name` is a whole path.
+    """
+    descriptor = os.open(name, flags | _REGULAR, 0o666, dir_fd=directory)
+    try:
+        # Checked once open: the container could change the file in between.
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise NotRegularError(errno.EINVAL, "it is not a regular file")
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def read_up_to(descriptor: int, max_size: int) -> bytes | None:
+    """All of an open file. None if it is larger than that."""
+    with os.fdopen(descriptor, "rb", closefd=False) as source:
+        content = source.read(max_size + 1)
+    if len(content) > max_size:
+        return None
+    return content
 
 
 @contextmanager
@@ -127,18 +157,6 @@ def _make_directory(parent: int, name: str) -> bool:
     except FileExistsError:
         return False
     return True
-
-
-@contextmanager
-def _regular(directory: int, name: str, flags: int) -> Iterator[int]:
-    descriptor = os.open(name, flags | _REGULAR, 0o666, dir_fd=directory)
-    try:
-        # Checked once open: the container could change the file in between.
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise OSError(errno.EINVAL, "it is not a regular file")
-        yield descriptor
-    finally:
-        os.close(descriptor)
 
 
 def _write(descriptor: int, content: bytes) -> None:

@@ -18,17 +18,13 @@ from textual.widgets import DataTable
 
 import hdock.tui
 from hdock.constants import STEP_MARKER
-from hdock.core import engagements, images, tools, workspaces
-from hdock.core.engagements import (
-    ActionResult,
-    Engagement,
-    EngagementStatus,
-    ForeignDir,
-    ShellResult,
-    State,
-)
+from hdock.core import clock, creation, engagements, images, inventory, tools, workspaces
+from hdock.core.engagements import ActionResult, ShellResult
 from hdock.core.errors import HdockError, HostError, JournalError, PodmanError
 from hdock.core.images import Image
+from hdock.core.inventory import EngagementStatus, ForeignDir, State
+from hdock.core.metadata import Engagement
+from hdock.core.readiness import UnrecordedScopeError
 from hdock.core.scope_versions import Change
 from hdock.core.workspaces import Archive, Workspace
 from hdock.tui import main_screen
@@ -172,18 +168,18 @@ def _suspended():
 @pytest.fixture
 def core(monkeypatch):
     fake = FakeCore()
-    monkeypatch.setattr(engagements, "list_all", fake.list_engagements)
-    monkeypatch.setattr(engagements, "foreign_dirs", lambda: list(fake.foreign))
+    monkeypatch.setattr(inventory, "list_all", fake.list_engagements)
+    monkeypatch.setattr(inventory, "foreign_dirs", lambda: list(fake.foreign))
     monkeypatch.setattr(images, "list_all", lambda: list(fake.images))
     monkeypatch.setattr(workspaces, "describe", lambda status: fake.describe(status))
-    for name in ("create", "start", "stop", "open_shell", "remove_container"):
+    monkeypatch.setattr(creation, "create", fake.create)
+    for name in ("start", "stop", "open_shell", "remove_container"):
         monkeypatch.setattr(engagements, name, getattr(fake, name))
     for name in ("archive", "check_deletable", "delete"):
         monkeypatch.setattr(workspaces, name, getattr(fake, name))
     # Without a terminal, Textual cannot lend it.
     monkeypatch.setattr(HdockApp, "suspend", lambda self: _suspended())
-    monkeypatch.setattr(images, "_now", lambda: NOW)
-    monkeypatch.setattr(main_screen, "_now", lambda: NOW)
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     # The tests refresh by hand.
     monkeypatch.setattr(main_screen, "REFRESH_SECONDS", 3600)
     return fake
@@ -660,11 +656,11 @@ def test_unrecorded_scope_says_what_to_run(core, key):
     """If the scope is not recorded, the TUI shows whole the command that records it.
 
     Case: the command is cut off at 80x24, and there is no way to go on from the TUI.
-    Affects: core.engagements.UnrecordedScopeError, tui.dialogs.ErrorScreen
+    Affects: core.readiness.UnrecordedScopeError, tui.dialogs.ErrorScreen
     How: the longest identifier, on starting and on opening a shell.
     """
     change = Change(None, "0" * 64, None, b"", needs_reason=True)
-    error = engagements.UnrecordedScopeError("a" * 40, change)
+    error = UnrecordedScopeError("a" * 40, change)
 
     def fail():
         raise error
@@ -1022,12 +1018,12 @@ def test_old_read_does_not_undo_an_action(core, monkeypatch):
         return statuses
 
     async def scenario(terminal):
-        monkeypatch.setattr(engagements, "list_all", slow)
+        monkeypatch.setattr(inventory, "list_all", slow)
         terminal.main.reload()
         await terminal.until(lambda: core.reads == 2)
         await terminal.pilot.press("x")
         await terminal.until(lambda: "lab-demo: stopped" in terminal.text)
-        monkeypatch.setattr(engagements, "list_all", read)
+        monkeypatch.setattr(inventory, "list_all", read)
         release.set()
         states = set()
 
@@ -1306,7 +1302,7 @@ def test_creation_that_ends_while_closing(core, monkeypatch, error):
 
     remove = app._prune
     monkeypatch.setattr(app, "_prune", slow_removal)
-    monkeypatch.setattr(engagements, "create", create_while_closing)
+    monkeypatch.setattr(creation, "create", create_while_closing)
 
     async def quit_at_once(pilot):
         terminal = Terminal(app, pilot)
@@ -1469,7 +1465,7 @@ def test_creation_without_a_record_is_shown(core, monkeypatch):
             create(*values)
             raise JournalError("The action create was done, but it was not logged.")
 
-        monkeypatch.setattr(engagements, "create", unlogged)
+        monkeypatch.setattr(creation, "create", unlogged)
         await terminal.press("n", *"new-lab", "enter")
         assert "it was not logged" in terminal.text
         await terminal.press("escape")
@@ -1492,7 +1488,7 @@ def test_dialog_stays_while_creating(core, monkeypatch):
         release.wait(10)
         create(*values)
 
-    monkeypatch.setattr(engagements, "create", slow)
+    monkeypatch.setattr(creation, "create", slow)
 
     async def scenario(terminal):
         await terminal.press("n", *"new-lab")
@@ -2278,7 +2274,7 @@ def test_dialog_under_another_one_closes_itself(core, builder, monkeypatch):
         release.wait(10)
         create(*values)
 
-    monkeypatch.setattr(engagements, "create", slow)
+    monkeypatch.setattr(creation, "create", slow)
 
     async def scenario(terminal):
         await terminal.press("b", "enter", "n", *"new-lab")

@@ -13,7 +13,7 @@ def test_created_engagement_is_private_and_usable(cli, podman, lab, journal_of):
 
     Case: engagement.yaml is written in a way hdock cannot read later, or the data is
         left visible to other users of the machine.
-    Affects: core.engagements.create, core.engagements.start, cli.create
+    Affects: core.creation.create, core.engagements.start, cli.create
     How: create, start and ls in a row; permissions of every directory in the workspace.
     """
     assert cli("start", "lab-one").code == 0
@@ -32,7 +32,7 @@ def test_container_is_isolated(podman, image, lab, workspaces):
 
     Case: a permission, a port or a host directory slips in, or the shared directory
         is no longer read-only.
-    Affects: core.engagements.create, core.podman.create_container
+    Affects: core.creation.create, core.podman.create_container
     How: every option Podman receives is compared with those in fase-1.md, section 8.
     """
     container = podman.container("lab-one")
@@ -69,7 +69,7 @@ def test_existing_engagement_is_never_overwritten(cli, podman, lab, workspaces, 
     """`create` with an id already in use changes nothing (R15).
 
     Case: an id is repeated and the data of the earlier engagement is lost.
-    Affects: core.engagements.create
+    Affects: core.creation.create
     How: the workspace, the container or both remain from an earlier engagement.
     """
     if left == "workspace":
@@ -92,7 +92,7 @@ def test_failed_creation_leaves_nothing(cli, podman, image, workspaces, isolated
     """If Podman does not create the container, no workspace is left and the reason is shown (R14).
 
     Case: the id is taken by a half-made engagement that cannot be used.
-    Affects: core.engagements.create
+    Affects: core.creation.create
     How: the fake Podman fails on create; leftovers are looked for, hidden ones included.
     """
     podman.failures["create"] = Result(125, "", "Error: reason from Podman")
@@ -107,7 +107,7 @@ def test_interrupted_creation_removes_only_its_own(cli, podman, lab, workspaces)
     """Ctrl+C deletes what was just created and keeps the other engagements.
 
     Case: a container without a workspace is left, or another engagement's is deleted.
-    Affects: core.engagements.create, core.podman.create_container
+    Affects: core.creation.create, core.podman.create_container
     How: Ctrl+C right after Podman creates the second container.
     """
     podman.interrupted.add("create")
@@ -121,7 +121,7 @@ def test_unrecorded_creation_is_kept_and_reported(cli, podman, image, workspaces
     """If only the log fails, the engagement is kept and the user is told.
 
     Case: the action is not logged and the user never knows, or what was created is deleted.
-    Affects: core.engagements.create, core.journal.record
+    Affects: core.creation.create, core.journal.record
     How: while Podman creates the container, management.log becomes a directory.
     """
     log = workspaces / "lab-one/logs/management.log"
@@ -142,7 +142,7 @@ def test_workspace_path_is_mounted_as_is(cli, podman, image, isolated_home):
     """A path with a colon is mounted correctly, and one with a comma is rejected.
 
     Case: Podman reads part of the path as options and mounts another directory.
-    Affects: core.engagements.create, core.podman.create_container
+    Affects: core.creation.create, core.podman.create_container
     How: config.toml with each path; with the comma, nothing must be created.
     """
     config = paths.config_file()
@@ -196,7 +196,7 @@ def test_invalid_id_does_not_reach_podman(cli, podman, isolated_home, command):
     """No command accepts an id that leads outside the workspaces directory (R16).
 
     Case: a new or changed command builds the path without validating the id.
-    Affects: core.engagements, cli.main
+    Affects: core.paths.workspace_dir, cli.main
     How: `../x` in each command.
     """
     result = cli(command, "../x")

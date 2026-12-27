@@ -4,7 +4,8 @@ import hashlib
 
 import pytest
 
-from hdock.core import engagements, paths
+from hdock.core import paths
+from hdock.core.errors import JournalError
 from hdock.core.process import Result
 
 BASE = "# Agreed by phone.\nschema_version: 1\ntargets:\n  - {type: ip, value: 192.0.2.1}\n"
@@ -78,7 +79,7 @@ def test_new_engagement_has_its_first_version(lab, scope_file, versions, journal
     """`create` records the scope it writes, with an identical copy.
 
     Case: the first change cannot be compared with anything.
-    Affects: core.engagements.create, core.scope_versions.keep
+    Affects: core.creation.create, core.scope_versions.keep
     How: a new lab; the copy, its name and its line are checked.
     """
     content = scope_file.read_bytes()
@@ -94,7 +95,7 @@ def test_scope_is_shown_without_changing_anything(cli, lab, started, snapshot):
     """`hdock scope` shows the scope and succeeds, even if there is a change to record.
 
     Case: looking at the scope records it, or a script takes a pending change for a mistake.
-    Affects: cli.scope, core.engagements.scope_status
+    Affects: cli.scope, core.readiness.scope_status
     How: with everything recorded, and after a change by hand without a terminal.
     """
     result = cli("scope", "lab-one")
@@ -166,7 +167,7 @@ def test_change_by_hand_is_explained_before_starting(
     """After the first start, a change is shown and its reason is asked for.
 
     Case: a target is added by hand and tested, and nothing says who agreed to it.
-    Affects: cli.start, cli.shell, core.engagements.record_scope
+    Affects: cli.start, cli.shell, core.readiness.record_scope
     How: a target added by hand; a reason, a blank one and Ctrl+D as answers.
     """
     started.write_text(MORE, encoding="utf-8")
@@ -192,7 +193,7 @@ def test_change_by_hand_is_recorded_with_a_command(cli, started, versions):
     """Without a terminal `start` refuses, says how to record the change, and then works.
 
     Case: a script or the TUI cannot go on in any way.
-    Affects: core.engagements.UnrecordedScopeError, core.engagements.record_scope, cli.scope
+    Affects: core.engagements.UnrecordedScopeError, core.readiness.record_scope, cli.scope
     How: `start` on a running container too, the command without a reason and with it, twice.
     """
     cli("start", "lab-one")
@@ -215,7 +216,7 @@ def test_wrong_scope_is_not_recorded(cli, started, versions):
     """A scope with mistakes cannot be recorded by hand.
 
     Case: a version that never could be used appears as the one that applied.
-    Affects: core.engagements.record_scope
+    Affects: core.readiness.record_scope
     How: a typo in the name of a field.
     """
     started.write_text(WRONG, encoding="utf-8")
@@ -416,7 +417,7 @@ def test_unlogged_edition_is_noticed_on_starting(cli, monkeypatch, started, edit
     """
 
     def fail(*args):
-        raise engagements.JournalError("Cannot write to the log")
+        raise JournalError("Cannot write to the log")
 
     editor.texts = [MORE]
     with monkeypatch.context() as patch:
@@ -461,7 +462,7 @@ def test_scope_does_not_need_a_container(cli, podman, started, versions):
     """Without a container, the scope can still be shown and recorded.
 
     Case: the documentation of an engagement cannot be finished after deleting its container.
-    Affects: core.engagements.scope_status
+    Affects: core.readiness.scope_status
     How: the container is deleted and the scope changed by hand.
     """
     assert cli("rm", "lab-one", "--yes").code == 0

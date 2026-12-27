@@ -155,28 +155,43 @@ def test_images_replace_the_engagements_when_narrow(core):
 
 
 @pytest.mark.parametrize(
-    ("state", "hints", "calls"),
+    ("state", "hints", "calls", "opened"),
     [
         (
             State.RUNNING,
-            ["Enter  Open a shell", "x      Stop", "d      Delete"],
+            ["Enter  Open a shell", "x      Stop", "o      Open its folder", "d      Delete"],
             ["shell", "stop"],
+            ["/w/lab-web"],
         ),
         (
             State.STOPPED,
-            ["Enter  Start and open", "s      Start only", "a      Archive", "d      Delete"],
+            [
+                "Enter  Start and open",
+                "s      Start only",
+                "o      Open its folder",
+                "a      Archive",
+                "d      Delete",
+            ],
             ["shell", "start", "archive"],
+            ["/w/lab-web"],
         ),
         (
             State.NO_CONTAINER,
-            ["Enter  Start and open", "s      Start only", "a      Archive", "d      Delete"],
+            [
+                "Enter  Start and open",
+                "s      Start only",
+                "o      Open its folder",
+                "a      Archive",
+                "d      Delete",
+            ],
             ["shell", "start", "archive"],
+            ["/w/lab-web"],
         ),
-        (State.NO_WORKSPACE, ["d      Delete the container"], []),
+        (State.NO_WORKSPACE, ["d      Delete the container"], [], []),
     ],
 )
-@pytest.mark.parametrize("size", [WIDE, NARROW])
-def test_each_state_has_its_actions(core, state, hints, calls, size):
+@pytest.mark.parametrize("size", [WIDE, (120, 29), NARROW])
+def test_each_state_has_its_actions(core, state, hints, calls, opened, size):
     """In each state only its actions are shown, and the other keys do nothing.
 
     Case: `s` on an engagement that is already running does something, or an engagement without a
@@ -191,13 +206,14 @@ def test_each_state_has_its_actions(core, state, hints, calls, size):
         assert len(shown) == len(hints)
         for hint in hints:
             assert hint in terminal.text
-        for key in ("enter", "s", "x", "a", "d"):
+        for key in ("enter", "s", "x", "o", "a", "d"):
             core.statuses = [engagement("lab-web", state)]
             await terminal.refresh()
             await terminal.press(key)
             if terminal.app.screen is not terminal.main:
                 await terminal.press("escape")
         assert sorted(call[0] for call in core.calls) == sorted(calls)
+        await terminal.until(lambda: core.opened == opened)
 
     core.statuses = [engagement("lab-web", state)]
     use(scenario, size)

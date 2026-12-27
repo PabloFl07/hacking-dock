@@ -27,6 +27,7 @@ from hdock.tui.widgets import (
 _ON_STOPPED = (
     ("Enter", "Start and open a shell", "shell"),
     ("s", "Start only", "start"),
+    ("o", "Open its folder", "open_folder"),
     ("a", "Archive to a zip", "archive"),
     ("d", "Delete", "delete"),
 )
@@ -35,6 +36,7 @@ ACTIONS = {
     State.RUNNING: (
         ("Enter", "Open a shell", "shell"),
         ("x", "Stop, closing its shells", "stop"),
+        ("o", "Open its folder", "open_folder"),
         ("d", "Delete", "delete"),
     ),
     State.STOPPED: _ON_STOPPED,

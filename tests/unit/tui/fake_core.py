@@ -61,6 +61,9 @@ class FakeCore:
         self.shell_warning = None
         # What starting the container gave before the shell.
         self.ready = ActionResult(changed=False)
+        # Directories opened in the file manager, and function that runs in its place.
+        self.opened = []
+        self.file_manager = lambda: None
 
     def list_engagements(self):
         self.reads += 1
@@ -116,6 +119,13 @@ class FakeCore:
         running = self.shell()
         self._change(engagement_id, State.RUNNING)
         return ShellResult(running, self.shell_warning)
+
+    def workspace_path(self, engagement_id):
+        return Path("/w") / engagement_id
+
+    def open_folder(self, folder):
+        self.opened.append(str(folder))
+        self.file_manager()
 
     def _act(self, name, engagement_id, state):
         self.calls.append((name, engagement_id))

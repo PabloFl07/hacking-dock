@@ -1,4 +1,4 @@
-"""Host checks and the fixes that `setup` offers."""
+"""The host: the checks and fixes that `setup` offers, and the user's own programs."""
 
 import os
 import pwd
@@ -50,6 +50,27 @@ def open_editor(file: Path) -> None:
     if exit_code != 0:
         raise HdockError(
             "The editor ended with an error, code {}. Nothing was saved.".format(exit_code)
+        )
+
+
+def open_folder(folder: Path) -> None:
+    """Opens it in the user's file manager, without waiting for the user to close it.
+
+    Raises `HdockError` if it fails at once. A later failure is not seen.
+    """
+    args = paths.load_settings().file_manager
+    advice = "Choose another one with file_manager, in {}. The folder is: {}".format(
+        paths.config_file(), folder
+    )
+    try:
+        exit_code = process.launch([*args, str(folder)])
+    except HostError as error:
+        raise HdockError("Cannot run {}, the file manager. {}".format(args[0], advice)) from error
+    if exit_code not in (None, 0):
+        raise HdockError(
+            "The file manager, {}, ended with an error, code {}. {}".format(
+                args[0], exit_code, advice
+            )
         )
 
 

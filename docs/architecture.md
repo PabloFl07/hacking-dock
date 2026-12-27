@@ -58,14 +58,15 @@ src/hdock/
 ├── cli/               # command line (Typer): input, questions and output
 │   ├── main.py        # index of commands, general options and errors
 │   ├── preparation.py # setup, build and images
-│   ├── daily.py       # create, start, shell, stop, ls and tui
+│   ├── daily.py       # create, start, shell, stop, ls, path and tui
 │   ├── scope.py       # scope, and its questions before starting
 │   ├── cleanup.py     # rm, archive and prune
 │   ├── console.py     # writing, asking and cancelling
 │   └── arguments.py   # arguments that several commands take
 ├── tui/               # terminal interface (Textual)
 │   ├── app.py         # application, theme and quitting
-│   ├── main_screen.py # reads the data and connects everything else
+│   ├── main_screen.py # keeps the data up to date and connects everything else
+│   ├── data.py        # what is read from core each time
 │   ├── tables.py      # the two lists, and the filter
 │   ├── detail.py      # the selected engagement, and the actions of each state
 │   ├── build.py       # a build under way and its panel
@@ -97,7 +98,7 @@ src/hdock/
 │   ├── zips.py        # writes a zip and checks it
 │   ├── images.py      # build and find images
 │   ├── tools.py       # reads and validates the tool lists
-│   ├── host.py        # setup's checks and fixes, and the user's editor
+│   ├── host.py        # setup's checks and fixes, and the user's editor and file manager
 │   ├── podman.py      # translates operations into Podman commands
 │   ├── process.py     # runs external programs
 │   ├── paths.py       # paths and configuration
@@ -140,9 +141,10 @@ In addition, no program is run through a shell: arguments always go in a list. T
 
 ### The terminal interface
 
-Each panel looks after its own data, and `main_screen.py` connects them. `core` blocks, so the TUI calls it from threads, which never touch the widgets: they send messages. Three cases are special:
+Each panel looks after its own data, and `main_screen.py` connects them. `core` blocks, so the TUI calls it from threads, which never touch the widgets: they send messages. Four cases are special:
 
 - **The shell** runs in the main thread, with Textual suspended, because it needs the terminal.
+- **The file manager** is started on its own: in another session, without the terminal, and nobody waits for it. It is only watched for two seconds, in case it fails.
 - **The actions** use their own threads instead of Textual workers. On quitting, Textual cancels the workers that have not started yet, and the action would be lost. The command waits for them to finish.
 - **The build** only adds lines to a queue, which its panel empties with a timer. That way it goes on while a shell is open. It is cancelled by raising an exception from its callback.
 

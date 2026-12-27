@@ -105,6 +105,10 @@ def test_config_accepts_absolute_and_home_paths(home):
         ("shared_dir = ", "TOML"),
         ("operator = 3", "operator"),
         ('operator = " "', "operator"),
+        ("file_manager = 3", "file_manager"),
+        ('file_manager = " "', "file_manager"),
+        ("file_manager = \"''\"", "file_manager"),
+        ('file_manager = "nautilus \'x"', "file_manager"),
     ],
 )
 def test_wrong_config_is_rejected(content, mentioned):
@@ -112,13 +116,34 @@ def test_wrong_config_is_rejected(content, mentioned):
 
     Case: a typo is silently ignored and the default paths are used.
     Affects: core.paths.load_settings
-    How: relative path, empty path, number, unknown key and malformed TOML.
+    How: relative path, empty path, number, unknown key, malformed TOML, and a program that
+        is empty or has an unclosed quote.
     """
     file = write_config(content)
     with pytest.raises(HdockError) as caught:
         paths.load_settings()
     assert str(file) in str(caught.value)
     assert mentioned in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ("", ("xdg-open",)),
+        ('file_manager = "nautilus"', ("nautilus",)),
+        ('file_manager = "kitty yazi"', ("kitty", "yazi")),
+        ("file_manager = \"'/opt/my files/run' --new\"", ("/opt/my files/run", "--new")),
+    ],
+)
+def test_file_manager_can_have_options(config, expected):
+    """The file manager is a program with its options, or the one of the desktop.
+
+    Case: "kitty yazi" is looked for as a program with a space in its name.
+    Affects: core.paths.load_settings
+    How: no key, a program alone, one with an argument and one with a space in its path.
+    """
+    write_config(config)
+    assert paths.load_settings().file_manager == expected
 
 
 @pytest.mark.parametrize(

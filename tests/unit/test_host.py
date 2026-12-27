@@ -167,3 +167,44 @@ def test_editor_that_does_not_work_is_explained(monkeypatch, tmp_path, editor, r
     with pytest.raises(HdockError, match=reason) as caught:
         host.open_editor(tmp_path / "scope.yaml")
     assert "setup" not in str(caught.value)
+
+
+@pytest.mark.parametrize("exit_code", [0, None])
+def test_folder_opens_in_the_file_manager(monkeypatch, tmp_path, exit_code):
+    """The file manager receives the directory whole, and it may still be open.
+
+    Case: a space in the path opens another directory, or a window left open is an error.
+    Affects: core.host.open_folder
+    How: the usual program, which ends well or goes on.
+    """
+    calls = []
+
+    def launch(args):
+        calls.append(args)
+        return exit_code
+
+    monkeypatch.setattr(host.process, "launch", launch)
+    host.open_folder(tmp_path / "my labs")
+    assert calls == [["xdg-open", str(tmp_path / "my labs")]]
+
+
+@pytest.mark.parametrize(("exit_code", "reason"), [(4, "code 4"), (None, "Cannot run xdg-open")])
+def test_file_manager_that_does_not_work_is_explained(monkeypatch, tmp_path, exit_code, reason):
+    """If the directory cannot be opened, the message says where it is and how to change it.
+
+    Case: without a desktop, the only advice is to run setup, which does not fix it.
+    Affects: core.host.open_folder
+    How: a program that exits with 4 and one that does not exist.
+    """
+
+    def launch(args):
+        if exit_code is None:
+            raise HostError("Check the host with: hdock setup")
+        return exit_code
+
+    monkeypatch.setattr(host.process, "launch", launch)
+    with pytest.raises(HdockError, match=reason) as caught:
+        host.open_folder(tmp_path / "lab-one")
+    assert str(tmp_path / "lab-one") in str(caught.value)
+    assert "file_manager" in str(caught.value)
+    assert "setup" not in str(caught.value)

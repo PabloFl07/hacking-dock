@@ -1,11 +1,13 @@
 """What is done with an engagement, step by step: the question, the action and how it ended."""
 
+import threading
 from collections.abc import Callable
+from contextvars import copy_context
 from typing import TYPE_CHECKING
 
-from hdock.core import creation, engagements, workspaces
+from hdock.core import creation, engagements, host, inventory, workspaces
 from hdock.core.engagements import ActionResult
-from hdock.core.errors import HdockError
+from hdock.core.errors import HdockError, unexpected
 from hdock.core.images import Image
 from hdock.tui import terminal
 from hdock.tui.actions import Action
@@ -24,6 +26,8 @@ class Flows:
 
     def __init__(self, main: "MainScreen") -> None:
         self._main = main
+        # The engagements whose folder is being opened.
+        self._opening: set[str] = set()
 
     def start(self, row: Row) -> None:
         report = self._change_reporter("running", "was already running")
@@ -56,6 +60,28 @@ class Flows:
                 )
             )
         self._main.reload_now()
+
+    def open_folder(self, row: Row) -> None:
+        """Not an `Action`: it changes nothing, so the engagement can be used meanwhile."""
+        engagement_id = row.status.id
+        # Holding the key down would open one window after another.
+        if engagement_id in self._opening:
+            return
+        self._opening.add(engagement_id)
+
+        def run() -> None:
+            try:
+                host.open_folder(inventory.workspace_path(engagement_id))
+            except HdockError as error:
+                self._main.post_message(self._main.NotOpened(error))
+            except Exception as error:
+                self._main.post_message(self._main.NotOpened(unexpected(error)))
+            finally:
+                self._opening.discard(engagement_id)
+
+        self._main.notify("{}: opening its folder".format(engagement_id), markup=False)
+        # On quitting nobody waits for it: by then the program is already on its own.
+        threading.Thread(target=copy_context().run, args=(run,), daemon=True).start()
 
     def create(self, dialog: NewScreen, engagement_id: str, image: Image, text: str) -> None:
         """What the dialog asks for. It stays open until the engagement is created."""

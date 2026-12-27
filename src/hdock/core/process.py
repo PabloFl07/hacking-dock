@@ -13,6 +13,8 @@ from hdock.core.errors import HostError
 
 # Seconds to wait after Ctrl+C before killing the process.
 STOP_TIMEOUT = 10.0
+# Seconds that a program started with `launch` is watched, in case it fails.
+LAUNCH_TIME = 2.0
 
 
 @dataclass(frozen=True)
@@ -99,6 +101,26 @@ def interactive(args: list[str]) -> int:
     if interrupted:
         raise KeyboardInterrupt
     return exit_code
+
+
+def launch(args: list[str]) -> int | None:
+    """Starts a program with its own window, which stays open even after hdock ends.
+
+    Returns its exit code or, if it goes on after `LAUNCH_TIME`, None.
+    """
+    with _starting(args):
+        # On its own: neither the output nor the signals of the terminal reach it.
+        process = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    try:
+        return process.wait(timeout=LAUNCH_TIME)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def _wait_or_kill(process: subprocess.Popen[str]) -> None:

@@ -98,6 +98,7 @@ _add(
     'scope acme-web --reason "The client adds a server"',
 )
 _add(_DAILY, "ls", daily.ls, "ls", "ls -s")
+_add(_DAILY, "path", daily.path, "path lab-demo")
 _add(_DAILY, "tui", daily.tui)
 
 _CLEANUP = "Closing and cleanup"

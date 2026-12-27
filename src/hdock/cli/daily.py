@@ -169,6 +169,14 @@ def ls(
     _suggest_prune(sum(status.state == State.NO_CONTAINER for status in statuses))
 
 
+def path(engagement_id: EngagementId) -> None:
+    """Show where the files of an engagement are.
+
+    To go there: cd "$(hdock path lab-demo)"
+    """
+    typer.echo(inventory.workspace_path(engagement_id))
+
+
 def tui() -> None:
     """Open the terminal interface.
 

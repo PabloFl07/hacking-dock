@@ -4,6 +4,7 @@ import asyncio
 import zipfile
 
 from hdock.core import inventory, paths
+from hdock.core.process import Result
 from hdock.tui.app import HdockApp
 
 
@@ -118,3 +119,35 @@ def test_archive_and_delete_from_the_tui(cli, podman, lab, workspaces, tmp_path,
     [file] = downloads.iterdir()
     with zipfile.ZipFile(file) as saved:
         assert saved.read("lab-one/notes/finding.md") == b"192.0.2.10"
+
+
+def test_folder_opens_from_the_tui(podman, lab):
+    """`o` gives the real directory of the engagement to the file manager of the configuration.
+
+    Case: the TUI ignores the configuration, or opens the directory of the workspaces.
+    Affects: tui.flows.Flows.open_folder, core.host.open_folder, core.paths.load_settings
+    How: a file manager with an option, replaced; then its directory loses the marker.
+    """
+    file = paths.config_file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text('file_manager = "explorer --new"\n', encoding="utf-8")
+    podman.programs["explorer"] = lambda args: Result(0, "", "")
+
+    async def run():
+        app = HdockApp()
+        async with app.run_test(size=(120, 34)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            await pilot.press("o")
+            async with asyncio.timeout(10):
+                while not podman.other_calls:
+                    await pilot.pause(0.01)
+            (lab / ".hdock").unlink()
+            async with asyncio.timeout(10):
+                while app.screen is app._main:
+                    await pilot.press("o")
+                    await pilot.pause(0.01)
+            return app.screen._texts[1]
+
+    assert "is not an hdock workspace" in asyncio.run(run())
+    assert podman.other_calls[0] == ["explorer", "--new", str(lab)]

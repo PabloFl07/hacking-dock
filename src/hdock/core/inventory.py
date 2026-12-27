@@ -138,6 +138,16 @@ def find(engagement_id: str) -> Found:
     return found
 
 
+def workspace_path(engagement_id: str) -> Path:
+    """Directory of an engagement. Raises `HdockError` if it is missing or is not hdock's.
+
+    It does not ask Podman, so it does not know whether the engagement has a container.
+    """
+    found = _inspect(engagement_id, paths.workspace_dir(engagement_id), None)
+    found.check_workspace()
+    return found.path
+
+
 def _inspect(engagement_id: str, path: Path, container: Container | None) -> Found:
     marker = None
     foreign = None

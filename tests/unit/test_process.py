@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import time
@@ -44,13 +45,14 @@ def test_run_returns_output_and_exit_code_of_failed_program():
         process.run,
         lambda args: process.stream(args, lambda line: None),
         process.interactive,
+        process.launch,
     ],
 )
 def test_missing_program_is_a_host_error(call):
     """If a program is missing, the error says which one.
 
     Case: without podman installed, the user sees a FileNotFoundError traceback.
-    Affects: core.process.run, core.process.stream, core.process.interactive
+    Affects: core.process.run, core.process.stream, core.process.interactive, core.process.launch
     How: each function is called with an executable that does not exist.
     """
     with pytest.raises(HostError, match="missing-program"):
@@ -175,3 +177,39 @@ def test_interactive_waits_after_interrupt(monkeypatch, tmp_path):
     with pytest.raises(KeyboardInterrupt):
         process.interactive([*python(code), str(done)])
     assert done.exists()
+
+
+def test_launch_sees_a_program_that_fails_at_once():
+    """If the program ends soon, its exit code is known.
+
+    Case: no file manager can open the directory, and nothing says so.
+    Affects: core.process.launch
+    How: a process that exits with 4.
+    """
+    assert process.launch(python("import sys; sys.exit(4)")) == 4
+
+
+def test_launched_program_goes_on_by_itself(monkeypatch, tmp_path, capfd):
+    """What is launched is not waited for, and has nothing to do with the terminal of hdock.
+
+    Case: closing the terminal closes the file manager, or its messages break the interface.
+    Affects: core.process.launch
+    How: a process that writes, says its session and ends later than it is watched.
+    """
+    monkeypatch.setattr(process, "LAUNCH_TIME", 0.2)
+    session = tmp_path / "session"
+    code = (
+        "import os, pathlib, sys, time\n"
+        "print('out', flush=True)\n"
+        "print('err', file=sys.stderr, flush=True)\n"
+        "time.sleep(0.6)\n"
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getsid(0)))\n"
+    )
+    assert process.launch([*python(code), str(session)]) is None
+    assert not session.exists()
+    deadline = time.monotonic() + 10
+    while not session.exists() or not session.read_text():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert int(session.read_text()) != os.getsid(0)
+    assert capfd.readouterr() == ("", "")

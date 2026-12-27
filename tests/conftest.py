@@ -16,7 +16,7 @@ from hdock.cli import main
 from hdock.core import clock as clock_module
 from hdock.core import host, process
 
-_FORBIDDEN = {"podman", "sudo", "pacman"}
+_FORBIDDEN = {"podman", "sudo", "pacman", "xdg-open"}
 _REAL_POPEN = subprocess.Popen
 
 
@@ -76,7 +76,7 @@ def isolated_home(request, tmp_path_factory, monkeypatch):
 @pytest.fixture
 def podman(monkeypatch):
     fake = FakePodman()
-    for name in ("run", "run_to_end", "stream", "interactive"):
+    for name in ("run", "run_to_end", "stream", "interactive", "launch"):
         monkeypatch.setattr(process, name, getattr(fake, name))
     return fake
 

@@ -3,6 +3,7 @@
 import getpass
 import os
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,7 @@ from hdock.constants import APP_NAME
 from hdock.core.errors import HdockError, UsageError
 
 _ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{1,38}[a-z0-9]")
-_CONFIG_KEYS = ("workspaces_dir", "shared_dir", "archive_dir", "operator")
+_CONFIG_KEYS = ("workspaces_dir", "shared_dir", "archive_dir", "operator", "file_manager")
 # user-dirs.dirs only allows absolute paths or paths relative to $HOME.
 _DOWNLOADS = re.compile(r'^XDG_DOWNLOAD_DIR="(\$HOME/|/)(.*)"$', re.MULTILINE)
 
@@ -22,6 +23,8 @@ class Settings:
     shared_dir: Path
     archive_dir: Path | None = None
     operator: str | None = None
+    # The program and its options. By default, the one the desktop has chosen.
+    file_manager: tuple[str, ...] = ("xdg-open",)
 
 
 def is_valid_engagement_id(engagement_id: str) -> bool:
@@ -50,6 +53,8 @@ def load_settings() -> Settings:
     for key, value in _read_config(file).items():
         if key == "operator":
             values[key] = _parse_operator(file, value)
+        elif key == "file_manager":
+            values[key] = _parse_command(file, key, value)
         else:
             values[key] = _parse_dir(file, key, value)
     return Settings(**values)
@@ -193,6 +198,21 @@ def _parse_operator(file: Path, value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise HdockError("In {}, operator must be a name in quotes.".format(file))
     return value.strip()
+
+
+def _parse_command(file: Path, key: str, value: object) -> tuple[str, ...]:
+    """A program with its options, written as in the shell."""
+    args = []
+    if isinstance(value, str):
+        try:
+            args = shlex.split(value)
+        except ValueError as error:
+            raise HdockError(
+                "In {}, {} is not well written: {}".format(file, key, value)
+            ) from error
+    if not args or not args[0]:
+        raise HdockError("In {}, {} must be a program in quotes.".format(file, key))
+    return tuple(args)
 
 
 def _parse_dir(file: Path, key: str, value: object) -> Path:

@@ -12,47 +12,24 @@ from textual.message import Message
 from textual.screen import Screen
 from textual.widgets import DataTable, Static
 
-from hdock.core import (
-    clock,
-    images,
-    inventory,
-    paths,
-    tools,
-)
+from hdock.core import clock, tools
 from hdock.core.errors import HdockError, HostError, unexpected
-from hdock.core.images import Image
-from hdock.core.inventory import ForeignDir
 from hdock.text import foreign_warning
 from hdock.tui import terminal
 from hdock.tui.actions import Action, Actions
 from hdock.tui.build import BuildPanel
-from hdock.tui.detail import (
-    Detail,
-    Row,
-    actions_for,
-    commands_for,
-    has_spare_container,
-)
+from hdock.tui.data import Data, read_data
+from hdock.tui.detail import Detail, Row, actions_for, commands_for, has_spare_container
 from hdock.tui.dialogs import ConfirmScreen, ErrorScreen, NoticeScreen
 from hdock.tui.flows import Flows
 from hdock.tui.new_dialogs import BuildScreen, NewScreen
 from hdock.tui.palette import Command, Commands
 from hdock.tui.tables import EngagementsPanel, ImagesPanel
-from hdock.tui.widgets import KeyHint, is_closing, short_path
+from hdock.tui.widgets import KeyHint, is_closing
 
 REFRESH_SECONDS = 5
 # How long the second `q` can take.
 QUIT_SECONDS = 3
-
-
-@dataclass(frozen=True)
-class Data:
-    """What is read from `core` each time. `foreign` is only read the first one."""
-
-    rows: list[Row]
-    images: list[Image]
-    workspaces_dir: str
-    foreign: list[ForeignDir]
 
 
 class MainScreen(Screen[None]):
@@ -62,6 +39,7 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("s", "start"),
         Binding("x", "stop"),
+        Binding("o", "open_folder"),
         Binding("a", "archive"),
         Binding("d", "delete"),
         Binding("n", "new"),
@@ -90,6 +68,12 @@ class MainScreen(Screen[None]):
     @dataclass
     class Ended(Message):
         action: Action
+
+    @dataclass
+    class NotOpened(Message):
+        """A folder, in the file manager."""
+
+        error: HdockError
 
     def __init__(self) -> None:
         super().__init__()
@@ -155,7 +139,7 @@ class MainScreen(Screen[None]):
     @work(thread=True)
     def _read(self, with_foreign: bool, settled: list[Action]) -> None:
         try:
-            self.post_message(self.Loaded(_read_data(with_foreign), settled))
+            self.post_message(self.Loaded(read_data(with_foreign), settled))
         except HdockError as error:
             self.post_message(self.Failed(error, settled))
         except Exception as error:
@@ -285,6 +269,14 @@ class MainScreen(Screen[None]):
 
     def action_shell(self) -> None:
         self._do("shell", self._flows.open_shell)
+
+    def action_open_folder(self) -> None:
+        self._do("open_folder", self._flows.open_folder)
+
+    @on(NotOpened)
+    def _not_opened(self, event: NotOpened) -> None:
+        if not is_closing(self):
+            self.show_error(str(event.error))
 
     def action_archive(self) -> None:
         self._do("archive", self._flows.archive)
@@ -437,14 +429,3 @@ class MainScreen(Screen[None]):
                 await build.wait()
         if build is not None and build.image is not None:
             terminal.write("The build had already finished: " + build.image.tag)
-
-
-def _read_data(with_foreign: bool) -> Data:
-    rows = [
-        Row(status, short_path(paths.workspace_dir(status.id))) for status in inventory.list_all()
-    ]
-    foreign = []
-    if with_foreign:
-        foreign = inventory.foreign_dirs()
-    workspaces_dir = short_path(paths.load_settings().workspaces_dir)
-    return Data(rows, images.list_all(), workspaces_dir, foreign)

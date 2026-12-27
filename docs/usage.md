@@ -175,6 +175,16 @@ hdock ls -s     # add the size and last change of each one
 | `no container` | Only the directory is left, after `hdock rm` or a cleanup with Podman. `hdock start` creates the container again if its image still exists |
 | `no workspace` | There is a container, but its directory is missing or the one there is not `hdock`'s. You can stop it and delete it |
 
+### Reach its files
+
+```bash
+cd "$(hdock path lab-demo)"
+```
+
+`hdock path` shows where the files of an engagement are, and nothing else. Keep the quotes: without them, if there is an error `cd` takes you to your home directory. In the terminal interface, `o` opens the directory in your [file manager](#choose-the-file-manager).
+
+> **Be careful with what the container writes.** File managers read the files to show previews of them. If you do not trust something, look at it from inside the container.
+
 ### What to keep in mind inside
 
 - **Network traffic goes out through your machine (NAT).** There is no layer 2 access: no ARP and no Wi-Fi.
@@ -299,6 +309,16 @@ archive_dir = "~/engagements-archive"     # it has to exist
 
 Paths must be absolute or start with `~`. Change them before creating engagements: `hdock` does not move existing ones, and their containers would keep using the previous directory.
 
+### Choose the file manager
+
+The terminal interface opens directories with the one your desktop has chosen, through `xdg-open`. To use another one:
+
+```toml
+file_manager = "nautilus"
+```
+
+It can have options, and the directory goes at the end. One that works inside a terminal needs a terminal to open in: `"kitty yazi"`.
+
 ### Your aliases and scripts
 
 Whatever you put in `~/.local/share/hdock/shared/` is available in every engagement, without rebuilding the image:
@@ -323,6 +343,7 @@ It shows the engagements, the images and the details of the selected engagement,
 | `Enter` | Opens a shell, starting the container if needed. On leaving it, you are back in the interface | `running`, `stopped`, `no container` |
 | `s` | Starts the container, creating it again if it was deleted | `stopped`, `no container` |
 | `x` | Stops the container and closes its shells, without asking | `running` |
+| `o` | Opens its directory in your file manager | `running`, `stopped`, `no container` |
 | `a` | Archives to a zip, and offers to delete the engagement | `stopped`, `no container` |
 | `d` | Deletes the container and the data, after typing the name. If the directory is missing or is not `hdock`'s, only the container | Always |
 | `n` | Creates an engagement | Always |
@@ -392,6 +413,7 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock scope ID --edit [--reason T]` | Edits the scope, checks it and records the change |
 | `hdock scope ID --reason T` | Records a change made by hand |
 | `hdock ls [-s]` | Lists the engagements |
+| `hdock path ID` | Shows where its files are |
 | `hdock archive ID [--dest DIR]` | Saves the data to a zip and offers to delete the engagement |
 | `hdock rm ID [--yes]` | Deletes the container and keeps the data. `--yes` does not ask |
 | `hdock rm ID --data` | Deletes the container and the data |

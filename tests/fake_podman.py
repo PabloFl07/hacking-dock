@@ -87,6 +87,9 @@ class FakePodman:
     def interactive(self, args):
         return self._execute(args, terminal=True).exit_code
 
+    def launch(self, args):
+        return self._execute(args).exit_code
+
     # Helpers to prepare and query the state.
 
     def add_image(self, tags=(), modes="light", built_at="2026-12-22T10:00:00+01:00", **changes):

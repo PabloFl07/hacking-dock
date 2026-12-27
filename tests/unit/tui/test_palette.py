@@ -30,6 +30,7 @@ async def open_palette(terminal, typed=""):
             [
                 "Open a shell",
                 "Stop, closing its shells",
+                "Open its folder",
                 "Delete",
                 "Delete only the container",
             ],
@@ -39,6 +40,7 @@ async def open_palette(terminal, typed=""):
             [
                 "Start and open a shell",
                 "Start only",
+                "Open its folder",
                 "Archive to a zip",
                 "Delete",
                 "Delete only the container",
@@ -46,7 +48,13 @@ async def open_palette(terminal, typed=""):
         ),
         (
             engagement("lab", State.NO_CONTAINER),
-            ["Start and open a shell", "Start only", "Archive to a zip", "Delete"],
+            [
+                "Start and open a shell",
+                "Start only",
+                "Open its folder",
+                "Archive to a zip",
+                "Delete",
+            ],
         ),
         (engagement("lab", State.NO_WORKSPACE), ["Delete the container"]),
     ],

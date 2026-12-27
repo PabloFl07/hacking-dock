@@ -21,7 +21,6 @@ from textual.message import Message
 from textual.screen import Screen
 from textual.widgets import DataTable, Input, Static
 
-from hdock.constants import APP_NAME
 from hdock.core import (
     clock,
     creation,
@@ -37,7 +36,14 @@ from hdock.core.errors import HdockError, HostError
 from hdock.core.images import Image
 from hdock.core.inventory import EngagementStatus, ForeignDir, State
 from hdock.core.workspaces import Archive, Workspace
-from hdock.text import image_size
+from hdock.text import (
+    archive_lines,
+    archive_warnings,
+    foreign_warning,
+    image_size,
+    modes_text,
+    ready_lines,
+)
 from hdock.tui.build import Build, BuildPanel
 from hdock.tui.dialogs import (
     ArchivedScreen,
@@ -64,7 +70,6 @@ from hdock.tui.widgets import (
     built_text,
     created_text,
     has_spare_container,
-    modes_text,
     only_container,
 )
 
@@ -276,11 +281,7 @@ class MainScreen(Screen[None]):
             [_image_cells(image, now) for image in event.images]
         )
         for foreign in event.foreign:
-            self._warn(
-                "{} is not an {} workspace ({}), so it is ignored.".format(
-                    foreign.path.name, APP_NAME, foreign.reason
-                )
-            )
+            self._warn(foreign_warning(foreign))
 
     @on(Failed)
     def _failed(self, event: Failed) -> None:
@@ -940,24 +941,13 @@ def _write(text: str) -> None:
 
 def _write_ready(engagement_id: str, result: ActionResult) -> None:
     """The same as the CLI: the shell is about to take the terminal."""
-    if result.changed:
-        _write("{}: running".format(engagement_id))
-    if result.warning is not None:
-        _write("Warning: " + result.warning)
+    for line in ready_lines(engagement_id, result):
+        _write(line)
 
 
 def _write_archive(archive: Archive) -> None:
     """The same as the CLI: there is no longer a dialog to show it."""
-    _write("Archive: " + str(archive.path))
-    _write("SHA-256: " + archive.sha256)
-    _write("Warning: the archive is not encrypted.")
-    if archive.skipped:
-        _write(
-            "Warning: a zip cannot hold these items, so they are not in it: "
-            + ", ".join(archive.skipped)
-        )
-    if archive.renamed:
-        _write(
-            "Warning: a zip cannot hold these names, so they are written like this: "
-            + ", ".join(archive.renamed)
-        )
+    for line in archive_lines(archive):
+        _write(line)
+    for warning in archive_warnings(archive):
+        _write("Warning: " + warning)

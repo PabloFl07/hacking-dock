@@ -12,7 +12,7 @@ from textual.widgets import DataTable, Input, Label, Static
 from hdock.core.images import Image
 from hdock.core.inventory import EngagementStatus, State
 from hdock.core.workspaces import Workspace
-from hdock.text import DATE_FORMAT, ago, file_size
+from hdock.text import DATE_FORMAT, ago, file_size, modes_text
 
 UNKNOWN = "unknown"
 
@@ -68,12 +68,6 @@ def actions_for(status: EngagementStatus) -> tuple[tuple[str, str, str], ...]:
             label = "Delete the container"
         found.append((key, label, action))
     return tuple(found)
-
-
-def modes_text(modes: tuple[str, ...]) -> str:
-    if not modes:
-        return "-"
-    return ",".join(modes)
 
 
 def created_text(status: EngagementStatus) -> str:

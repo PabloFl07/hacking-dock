@@ -1,10 +1,14 @@
-"""How dates, sizes and scopes are written. Shared by the CLI and the TUI."""
+"""What the CLI and the TUI write in the same way: dates, sizes, scopes, warnings..."""
 
 from datetime import timedelta
 
+from hdock.constants import APP_NAME
+from hdock.core.engagements import ActionResult
 from hdock.core.images import Image
+from hdock.core.inventory import ForeignDir
 from hdock.core.safe_text import printable
 from hdock.core.scope import Scope, Target, Window
+from hdock.core.workspaces import Archive
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 
@@ -31,6 +35,45 @@ def file_size(size: int) -> str:
 
 def image_size(image: Image) -> str:
     return "{:.0f} MB".format(image.size / 1_000_000)
+
+
+def modes_text(modes: tuple[str, ...]) -> str:
+    return ",".join(modes) or "-"
+
+
+def ready_lines(engagement_id: str, result: ActionResult) -> list[str]:
+    """What to say before a shell takes the terminal."""
+    lines = []
+    if result.changed:
+        lines.append("{}: running".format(engagement_id))
+    if result.warning is not None:
+        lines.append("Warning: " + result.warning)
+    return lines
+
+
+def foreign_warning(foreign: ForeignDir) -> str:
+    return "{} is not an {} workspace ({}), so it is ignored.".format(
+        foreign.path.name, APP_NAME, foreign.reason
+    )
+
+
+def archive_lines(archive: Archive) -> list[str]:
+    return ["Archive: " + str(archive.path), "SHA-256: " + archive.sha256]
+
+
+def archive_warnings(archive: Archive) -> list[str]:
+    """What the user has to know of a zip that was just created."""
+    warnings = ["the archive is not encrypted."]
+    if archive.skipped:
+        warnings.append(
+            "a zip cannot hold these items, so they are not in it: " + ", ".join(archive.skipped)
+        )
+    if archive.renamed:
+        warnings.append(
+            "a zip cannot hold these names, so they are written like this: "
+            + ", ".join(archive.renamed)
+        )
+    return warnings
 
 
 def scope_lines(scope: Scope) -> list[str]:

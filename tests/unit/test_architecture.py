@@ -101,14 +101,15 @@ def test_cli_loads_textual_only_when_needed():
     """The CLI does not import the TUI on starting.
 
     Case: every command, even `hdock ls`, takes longer because it loads Textual.
-    Affects: cli.main
-    How: the imports of cli/main.py outside its functions are read with ast.
+    Affects: cli
+    How: the imports of every file in cli outside its functions are read with ast.
     """
-    tree = ast.parse((PACKAGE / "cli/main.py").read_text(encoding="utf-8"))
-    tree.body = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
-    source = ast.unparse(tree)
-    assert not imports_module(source, "hdock.cli", "textual")
-    assert not imports_module(source, "hdock.cli", "hdock.tui")
+    for file in (PACKAGE / "cli").rglob("*.py"):
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        tree.body = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
+        source = ast.unparse(tree)
+        assert not imports_module(source, "hdock.cli", "textual"), file
+        assert not imports_module(source, "hdock.cli", "hdock.tui"), file
 
 
 def test_core_does_not_print_or_ask():

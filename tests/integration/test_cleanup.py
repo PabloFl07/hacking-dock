@@ -259,7 +259,7 @@ def test_failed_deletion_stops_there(cli, podman, lab, workspaces, monkeypatch, 
     if failure == "log":
         assert "no record of it" in result.err
         return
-    assert results() == ["ok", "error"]
+    assert results() == ["started", "error"]
     if failure == "container":
         assert "reason from Podman" in result.err
         assert "the data was not touched" in result.err

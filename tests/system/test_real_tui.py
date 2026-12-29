@@ -59,7 +59,7 @@ def test_shell_from_the_tui(tui):
     assert tui.run("stty size > /workspace/size") == 0
     assert (tui.workspace / "size").read_text(encoding="utf-8") == "24 80\n"
     # The TUI comes back with the state from before the shell, and refreshes it.
-    tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+    tui.expect_new("Stop and close", lambda: tui.send("exit\r"))
     # Only the narrow layout has this key.
     assert "i Images" in tui.text
     tui.expect_new("lab-one: stopped", lambda: tui.send("x"))
@@ -141,7 +141,7 @@ def test_real_build_is_stopped(tui, way, request):
         tui.send("\r")
         wait_until(lambda: "shell_open" in read_actions(tui.workspace), "the shell to open", 30)
         assert tui.run("sleep 1") == 0
-        tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+        tui.expect_new("Stop and close", lambda: tui.send("exit\r"))
         assert len(builds_under_way()) == 1
         tui.expect_new("What it has done so far", lambda: tui.send("c"))
         # To the left of the button that has the focus.
@@ -168,7 +168,7 @@ def test_real_engagement_is_deleted(tui, real):
     """
     tui.expect("Start only")
     # Until its new state is read, the row does not accept another action.
-    tui.expect_new("Stop, closing its", lambda: tui.send("s"))
+    tui.expect_new("Stop and close", lambda: tui.send("s"))
     tui.expect_new("Type lab-one", lambda: tui.send("d"))
     tui.send("lab-one")
     # What would be lost: until it is known, it cannot be deleted.
@@ -193,7 +193,7 @@ def test_shell_from_the_palette(tui):
     tui.send("\r")
     wait_until(lambda: "shell_open" in read_actions(tui.workspace), "the shell to open", 30)
     assert tui.run("true") == 0
-    tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+    tui.expect_new("Stop and close", lambda: tui.send("exit\r"))
     tui.send("qq")
     assert tui.wait() == 0
 
@@ -221,7 +221,7 @@ def test_scope_is_edited_from_the_tui(tui, real):
     assert file.read_text(encoding="utf-8").endswith("# With q and x\n")
     tui.expect_new("Start only", lambda: tui.send("\x1b"))
     # Once it is shown as running, and not only told, it takes more actions.
-    tui.expect_new("Stop, closing its", lambda: tui.send("s"))
+    tui.expect_new("Stop and close", lambda: tui.send("s"))
 
     with file.open("a", encoding="utf-8") as scope:
         scope.write("# By hand\n")
@@ -229,7 +229,7 @@ def test_scope_is_edited_from_the_tui(tui, real):
     tui.send("Agreed\r")
     wait_until(lambda: "shell_open" in read_actions(tui.workspace), "the shell to open", 30)
     assert tui.run("true") == 0
-    tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+    tui.expect_new("Stop and close", lambda: tui.send("exit\r"))
     tui.send("qq")
     assert tui.wait() == 0
     assert read_actions(tui.workspace) == [
@@ -276,3 +276,25 @@ def test_tui_comes_back_if_the_editor_fails(tui):
     tui.expect_new("Restrictions:", lambda: tui.send("\r"))
     tui.send("\x11")
     assert tui.wait() == 0
+
+
+@pytest.mark.parametrize("way", ["ctrl+c", "window"])
+def test_build_in_the_terminal_leaves_no_process(real, light_image, way, request):
+    """Ctrl+C in `hdock build`, or closing its window, stops Podman.
+
+    Case: Podman is in another session, so it goes on alone and ends up with an image.
+    Affects: core.process.stream
+    How: a real build that is stopped while it downloads packages. Its working container is left
+        by Podman, and is deleted here.
+    """
+    request.addfinalizer(remove_working_containers(working_containers()))
+    build = real.terminal("build", "light", "--verbose")
+    build.expect("Get:1", 120)
+    assert len(builds_under_way()) == 1
+    if way == "ctrl+c":
+        build.send("\x03")
+        assert build.wait() == 130
+        assert builds_under_way() == []
+    else:
+        build.hang_up()
+        wait_until(lambda: not builds_under_way(), "Podman to end", 30)

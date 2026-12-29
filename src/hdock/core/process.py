@@ -27,8 +27,15 @@ class Result:
 def run(args: list[str]) -> Result:
     """Runs a program and captures both of its outputs."""
     with _starting(args):
+        # In another session, a Ctrl+C meant for the editor or a shell does not reach it.
         completed = subprocess.run(
-            args, capture_output=True, check=False, encoding="utf-8", errors="replace"
+            args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
         )
     return Result(completed.returncode, completed.stdout, completed.stderr)
 
@@ -58,12 +65,15 @@ def run_to_end(args: list[str]) -> Result:
 def stream(args: list[str], on_line: Callable[[str], None]) -> int:
     """Runs a program and delivers each line as soon as it comes out, stderr included."""
     with _starting(args):
+        # In another session, as in `run`.
         process = subprocess.Popen(
             args,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             encoding="utf-8",
             errors="replace",
+            start_new_session=True,
         )
 
     with process:
@@ -71,12 +81,8 @@ def stream(args: list[str], on_line: Callable[[str], None]) -> int:
             for line in process.stdout:
                 on_line(line.rstrip("\n"))
             return process.wait()
-        except KeyboardInterrupt:
-            # The terminal has already sent the signal to the process too.
-            _wait_or_kill(process)
-            raise
         except BaseException:
-            # on_line failed: the process does not know it has to stop.
+            # Ctrl+C, or on_line failed: the process does not know it has to stop.
             process.terminate()
             _wait_or_kill(process)
             raise

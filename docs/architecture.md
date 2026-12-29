@@ -235,7 +235,7 @@ All three are JSON Lines, with the time and its zone:
 |---|---|---|
 | `logs/history/commands.jsonl` | The shell, with `logging.zsh` | Each command |
 | `logs/management.log` | `core/journal.py` | `hdock`'s actions on the engagement, failed ones included |
-| `workspaces.log`, outside the workspaces | `core/journal.py` | Archived and deleted workspaces. It outlives the engagement |
+| `workspaces.log`, outside the workspaces | `core/journal.py` | Archived and deleted workspaces: `started`, and then `ok` or `error`. It outlives the engagement |
 
 The command log uses zsh's `preexec` and `precmd` hooks:
 
@@ -277,9 +277,13 @@ A logging failure is never silent:
 |---|---|
 | Create | Prepares the workspace in a temporary directory and gives it its name in one go. If it fails or you press Ctrl+C, it deletes only what that call created; the container, by the ID that Podman wrote |
 | Create the container again | `start` does it if there is none, with the ID of the image in `engagement.yaml`, which has to be one of `hdock`'s, and the `uuid` of the marker. First it checks everything that could prevent starting. If it fails or you press Ctrl+C, it deletes only the new container |
-| Archive | Writes under a provisional name, reads the zip back and compares the SHA-256 of each file. Only then does it give the zip its name |
-| Delete | First it logs it, then it deletes the container and lastly the data. Before that it renames the directory, so that an interruption does not leave an incomplete one that looks fine |
+| Archive | Writes under a provisional name, reads the zip back and compares the SHA-256 of each file. Only then does it give the zip its name. If the process dies, the `.partial` file is left |
+| Delete | First it logs that it starts, then it deletes the container and the data, and lastly it logs the end. It renames the directory before emptying it, so that an interruption does not leave an incomplete one that looks fine. If the process dies, `.delete-…` is left |
 | Build | Sets the tag at the end. A failed build leaves none |
+
+**What an interruption leaves** is found by `workspaces.leftovers`: `.delete-*` and `.create-*` in the directory of the workspaces, and the zips whose path is in a `started` line, because `--dest` can be anywhere. `ls` and the TUI announce it, and `prune` offers to delete it. Signal handlers would not be enough: SIGKILL and a power cut cannot be handled.
+
+**Podman runs in its own session**, except for the shell and for what needs the terminal. A Ctrl+C in an editor or while a shell opens does not reach a build that goes on in another thread; when it is hdock's, `process.stream` stops the program itself.
 
 Archiving and deleting never follow symbolic links, and before starting they check that your user has permission over every file.
 

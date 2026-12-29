@@ -10,7 +10,7 @@ from hdock.core.readiness import Validation
 from hdock.core.safe_text import printable
 from hdock.core.scope import Scope, Target, Window
 from hdock.core.scope_versions import Change
-from hdock.core.workspaces import Archive
+from hdock.core.workspaces import Archive, Leftover
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 
@@ -77,6 +77,13 @@ def ready_lines(engagement_id: str, result: ActionResult) -> list[str]:
 def foreign_warning(foreign: ForeignDir) -> str:
     return "{} is not an {} workspace ({}), so it is ignored.".format(
         foreign.path.name, APP_NAME, foreign.reason
+    )
+
+
+def leftover_warning(leftover: Leftover) -> str:
+    return (
+        "{} was left behind by an interrupted {}, and may hold data of a client. "
+        "Review it with: {} prune".format(leftover.path, leftover.origin, APP_NAME)
     )
 
 

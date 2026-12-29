@@ -162,7 +162,7 @@ def test_images_replace_the_engagements_when_narrow(core):
             State.RUNNING,
             [
                 "Enter  Open a shell",
-                "x      Stop",
+                "x      Stop and close shells",
                 "e      Edit its details",
                 "p      See its scope",
                 "t      See its files",

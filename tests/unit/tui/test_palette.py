@@ -29,7 +29,7 @@ async def open_palette(terminal, typed=""):
             engagement("lab", State.RUNNING),
             [
                 "Open a shell",
-                "Stop, closing its shells",
+                "Stop and close shells",
                 "Edit its details",
                 "See its scope",
                 "See its files",

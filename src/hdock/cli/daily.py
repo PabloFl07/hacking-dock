@@ -36,6 +36,7 @@ from hdock.text import (
     file_size,
     foreign_warning,
     kind_text,
+    leftover_warning,
     modes_text,
     ready_lines,
 )
@@ -176,6 +177,8 @@ def ls(
     statuses = inventory.list_all()
     for foreign in inventory.foreign_dirs():
         console.warn(foreign_warning(foreign))
+    for leftover in workspaces.leftovers():
+        console.warn(leftover_warning(leftover))
     if not statuses:
         typer.echo(
             "There are no engagements. Create one with: {} create ID --modes MODES".format(APP_NAME)

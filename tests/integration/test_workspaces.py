@@ -48,7 +48,8 @@ def test_deletion_frees_the_name(cli, finished, workspaces):
     result = cli("rm", "lab-one", "--data", answers="lab-one\n", terminal=True)
     assert result.code == 0
     assert list(workspaces.iterdir()) == []
-    assert [(entry["action"], entry["id"]) for entry in history()] == [("delete", "lab-one")]
+    assert [(entry["action"], entry["id"]) for entry in history()] == [("delete", "lab-one")] * 2
+    assert [entry["result"] for entry in history()] == ["started", "ok"]
     assert stat.S_IMODE(paths.workspaces_log().stat().st_mode) == 0o600
     assert cli("create", "lab-one", "--modes", "light").code == 0
 
@@ -136,7 +137,7 @@ def test_failed_deletion_says_what_is_left(cli, finished, workspaces, monkeypatc
     assert result.code == 1
     assert str(left) in result.err
     assert "lab-one" not in cli("ls").out
-    assert [entry["result"] for entry in history()] == ["ok", "error"]
+    assert [entry["result"] for entry in history()] == ["started", "error"]
 
 
 def test_prune_asks_for_each_one(cli, podman, finished, workspaces):
@@ -180,7 +181,7 @@ def test_archive_can_be_restored(cli, finished, downloads, tmp_path, snapshot):
     assert (tmp_path / "lab-one/evidence/link").readlink().name == "capture.txt"
     assert snapshot(tmp_path / "lab-one") == before == snapshot(finished)
     digest = hashlib.sha256(file.read_bytes()).hexdigest()
-    assert history()[0]["detail"] == {"path": str(file), "sha256": digest}
+    assert history()[1]["detail"] == {"path": str(file), "sha256": digest}
     assert digest in result.out
 
 
@@ -211,7 +212,7 @@ def test_bad_archive_is_discarded(cli, finished, downloads, snapshot, monkeypatc
     assert result.code != 0
     assert list(downloads.iterdir()) == []
     assert snapshot(finished) == before
-    assert history() == []
+    assert [entry["result"] for entry in history()] == ["started", "error"]
 
 
 def test_unsupported_items_are_named_before_deleting(cli, finished, downloads, monkeypatch):

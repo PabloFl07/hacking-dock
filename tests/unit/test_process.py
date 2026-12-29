@@ -117,16 +117,61 @@ def test_stream_lets_program_finish_after_interrupt(started):
 
     Case: podman is killed instantly and leaves intermediate containers.
     Affects: core.process.stream
-    How: on_line raises KeyboardInterrupt; the process ends by itself shortly after, with 5.
+    How: on_line raises KeyboardInterrupt; the process, on being told to stop, takes a moment
+        and ends with 5.
     """
 
     def interrupt(line):
         raise KeyboardInterrupt
 
-    code = "import sys, time; print('x', flush=True); time.sleep(0.2); sys.exit(5)"
+    code = (
+        "import signal, sys, time\n"
+        "def end(*args):\n"
+        "    time.sleep(0.2)\n"
+        "    sys.exit(5)\n"
+        "signal.signal(signal.SIGTERM, end)\n"
+        "print('x', flush=True)\n"
+        "time.sleep(30)\n"
+    )
     with pytest.raises(KeyboardInterrupt):
         process.stream(python(code), interrupt)
     assert started[0].returncode == 5
+
+
+@pytest.mark.parametrize("name", ["run", "stream"])
+def test_ctrl_c_of_the_terminal_does_not_reach_the_program(name):
+    """What runs in another thread survives a Ctrl+C meant for the editor or a shell.
+
+    Case: Ctrl+C in the editor cancels the build that goes on in the background of the TUI.
+    Affects: core.process.run, core.process.stream
+    How: a process group that ignores SIGINT itself, as the TUI does while it lends the terminal,
+        gets one while the program runs. The program restores SIGINT and has nothing in stdin.
+    """
+    script = (
+        "import os, signal, sys, threading, time\n"
+        "from hdock.core import process\n"
+        "signal.signal(signal.SIGINT, lambda *args: None)\n"
+        "code = '''import signal, sys, time\n"
+        "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+        "assert sys.stdin.read() == str()\n"
+        "time.sleep(0.6)\n"
+        "sys.exit(7)'''\n"
+        "found = []\n"
+        "args = [sys.executable, '-c', code]\n"
+        "def work():\n"
+        "    if sys.argv[1] == 'run':\n"
+        "        found.append(process.run(args).exit_code)\n"
+        "    else:\n"
+        "        found.append(process.stream(args, print))\n"
+        "thread = threading.Thread(target=work)\n"
+        "thread.start()\n"
+        "time.sleep(0.4)\n"
+        "os.killpg(0, signal.SIGINT)\n"
+        "thread.join()\n"
+        "sys.exit(found[0])\n"
+    )
+    ended = subprocess.run([*python(script), name], start_new_session=True, timeout=20)
+    assert ended.returncode == 7
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])

@@ -38,6 +38,7 @@ def core(monkeypatch):
     fake = FakeCore()
     monkeypatch.setattr(inventory, "list_all", fake.list_engagements)
     monkeypatch.setattr(inventory, "foreign_dirs", lambda: list(fake.foreign))
+    monkeypatch.setattr(workspaces, "leftovers", lambda: list(fake.leftovers))
     monkeypatch.setattr(images, "list_all", lambda: list(fake.images))
     monkeypatch.setattr(workspaces, "describe", lambda status: fake.describe(status))
     monkeypatch.setattr(creation, "create", fake.create)

@@ -79,6 +79,7 @@ class FakeCore:
         self.statuses = [engagement("lab-demo", State.RUNNING), engagement("lab-web")]
         self.images = [built("new", "2026-12-24T09:48:00+01:00")]
         self.foreign = []
+        self.leftovers = []
         self.error = None
         self.reads = 0
         self.measured = []

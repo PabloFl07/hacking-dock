@@ -11,7 +11,7 @@ from fake_core import engagement
 
 from hdock.core.errors import HdockError, HostError, PodmanError
 from hdock.core.inventory import ForeignDir, State
-from hdock.core.workspaces import Workspace
+from hdock.core.workspaces import Leftover, Workspace
 from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
 from hdock.tui.dialogs import ErrorScreen
@@ -264,13 +264,16 @@ def test_foreign_dirs_are_announced_once(core):
 
     Case: the same notification comes back every five seconds, or a name breaks it.
     Affects: tui.main_screen
-    How: a directory with markup in its name, and a second refresh.
+    How: a directory with markup in its name, a zip half written, and a second refresh.
     """
     core.foreign = [ForeignDir(Path("/w/[red]backup"), "it has no marker")]
+    core.leftovers = [Leftover(Path("/z/[b]x.partial"), "archive", 5, timedelta(hours=1))]
 
     async def scenario(terminal):
         assert "[red]backup is not an hdock workspace" in terminal.text
+        assert "/z/[b]x.partial was left behind" in terminal.text
+        assert "hdock prune" in terminal.text
         await terminal.refresh()
-        assert len(terminal.app._notifications) == 1
+        assert len(terminal.app._notifications) == 2
 
     use(scenario)

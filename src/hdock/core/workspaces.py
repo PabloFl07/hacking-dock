@@ -5,6 +5,7 @@ It never follows a symbolic link: it could lead outside the workspace.
 
 import hashlib
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -18,6 +19,12 @@ from hdock.constants import APP_NAME
 from hdock.core import clock, engagements, inventory, journal, paths, zips
 from hdock.core.errors import HdockError, JournalError
 from hdock.core.inventory import EngagementStatus, State
+
+# Something changed more recently may belong to an operation that is still under way.
+_LEFTOVER_AGE = timedelta(minutes=10)
+_CONDEMNED = re.compile(r"\.delete-(.+)-[0-9a-f]{8}")
+_TEMPORARY = re.compile(r"\.create-[a-z0-9_]{8}")
+_PARTIAL = re.compile(r"\..+\.zip\.[0-9a-f]{8}\.partial")
 
 
 @dataclass(frozen=True)
@@ -45,6 +52,20 @@ class Archive:
     sha256: str
     skipped: tuple[str, ...]
     renamed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Leftover:
+    """What an operation that was cut short left behind. It may hold data of a client.
+
+    `origin` is the operation: `creation`, `deletion` or `archive`. `age` counts from its last
+    change.
+    """
+
+    path: Path
+    origin: str
+    size: int
+    age: timedelta
 
 
 def list_all() -> list[Workspace]:
@@ -84,7 +105,7 @@ def delete(engagement_id: str) -> None:
         raise HdockError("{} no longer has a workspace.".format(engagement_id))
     workspace = found.path
     try:
-        _record("delete", "ok", engagement_id, {})
+        _record("delete", "started", engagement_id, {})
     except JournalError as error:
         raise JournalError(
             "Nothing was deleted, because there would be no record of it.\n" + str(error)
@@ -92,10 +113,8 @@ def delete(engagement_id: str) -> None:
     try:
         engagements.discard_container(engagement_id)
     except HdockError as error:
-        _record("delete", "error", engagement_id, {"error": str(error)})
-        raise HdockError(
-            "The container could not be deleted, so the data was not touched.\n" + str(error)
-        ) from error
+        message = "The container could not be deleted, so the data was not touched.\n" + str(error)
+        raise HdockError(_with_record("delete", engagement_id, message)) from error
     # Under another name, stopping halfway does not leave a broken workspace that looks fine.
     condemned = workspace.with_name(".delete-{}-{}".format(engagement_id, secrets.token_hex(4)))
     remaining = workspace
@@ -109,8 +128,89 @@ def delete(engagement_id: str) -> None:
         )
         if found.has_container:
             message += "\nThe container was deleted."
-        _record("delete", "error", engagement_id, {"error": message})
-        raise HdockError(message) from error
+        raise HdockError(_with_record("delete", engagement_id, message)) from error
+    _record_deleted(engagement_id, {})
+
+
+def leftovers() -> list[Leftover]:
+    """What interrupted operations left behind, sorted by path. Links are not followed.
+
+    Without what has just changed: it may belong to an operation under way, of another hdock.
+    """
+    found = []
+    for path, origin in _possible_leftovers():
+        try:
+            leftover = _measure_leftover(path, origin)
+        except OSError:
+            # It is no longer there: most of the archives that were started have ended.
+            continue
+        if leftover is not None and leftover.age >= _LEFTOVER_AGE:
+            found.append(leftover)
+    return sorted(found, key=lambda leftover: leftover.path)
+
+
+def delete_leftover(leftover: Leftover) -> None:
+    """Deletes it, and records the end of the deletion that was interrupted, if it was one.
+
+    It does not ask: the caller already has the user's confirmation.
+    """
+    path = leftover.path
+    if path not in [found.path for found in leftovers()]:
+        raise HdockError("{} has changed, so it was not deleted.".format(path))
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except OSError as error:
+        raise HdockError("Cannot delete {}: {}".format(path, error.strerror)) from error
+    condemned = _CONDEMNED.fullmatch(path.name)
+    if condemned is not None:
+        _record_deleted(condemned[1], {"leftover": str(path)})
+
+
+def _possible_leftovers() -> list[tuple[Path, str]]:
+    """Only by their name. Archives can be anywhere, so the log says where they were."""
+    found = {}
+    try:
+        for path in paths.load_settings().workspaces_dir.iterdir():
+            if _CONDEMNED.fullmatch(path.name):
+                found[path] = "deletion"
+            elif _TEMPORARY.fullmatch(path.name):
+                found[path] = "creation"
+    except OSError:
+        # Before the first engagement there is no directory. The rest of hdock says the others.
+        pass
+    try:
+        entries = journal.workspace_entries(paths.workspaces_log())
+    except JournalError:
+        # Archiving and deleting do say it, because they need the log.
+        entries = []
+    for entry in entries:
+        detail = entry.get("detail")
+        if entry.get("result") != "started" or not isinstance(detail, dict):
+            continue
+        partial = detail.get("partial")
+        if isinstance(partial, str) and _PARTIAL.fullmatch(Path(partial).name):
+            found[Path(partial)] = "archive"
+    return list(found.items())
+
+
+def _measure_leftover(path: Path, origin: str) -> Leftover | None:
+    """None if it is not what hdock leaves, such as a link."""
+    info = path.lstat()
+    items = [info]
+    if origin == "archive":
+        if not stat.S_ISREG(info.st_mode):
+            return None
+    elif not stat.S_ISDIR(info.st_mode):
+        return None
+    else:
+        items.extend(item for _, item in _walk(path))
+    size = sum(item.st_size for item in items if not stat.S_ISDIR(item.st_mode))
+    # The second one also changes on renaming it, which is the first step of a deletion.
+    changed = max(max(item.st_mtime, item.st_ctime) for item in items)
+    return Leftover(path, origin, size, clock.now() - datetime.fromtimestamp(changed).astimezone())
 
 
 def archive(engagement_id: str, destination: Path | None = None) -> Archive:
@@ -130,17 +230,25 @@ def archive(engagement_id: str, destination: Path | None = None) -> Archive:
     target = _free_name(directory, engagement_id)
     partial = target.with_name(".{}.{}.partial".format(target.name, secrets.token_hex(4)))
     try:
+        _record("archive", "started", engagement_id, {"partial": str(partial)})
+    except JournalError as error:
+        raise JournalError(
+            "Nothing was archived, because there would be no record of it.\n" + str(error)
+        ) from error
+    try:
         written = zips.write(workspace.path, _walk(workspace.path), partial)
         zips.verify(partial, written.digests)
         with partial.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
         partial.rename(target)
     except (OSError, ValueError, zipfile.BadZipFile) as error:
-        raise HdockError(
-            "Could not archive {} to {}: {}. The workspace has not changed.".format(
-                engagement_id, directory, error
-            )
-        ) from error
+        message = "Could not archive {} to {}: {}. The workspace has not changed.".format(
+            engagement_id, directory, error
+        )
+        raise HdockError(_with_record("archive", engagement_id, message)) from error
+    except KeyboardInterrupt:
+        _with_record("archive", engagement_id, "Interrupted with Ctrl+C.")
+        raise
     finally:
         partial.unlink(missing_ok=True)
     try:
@@ -257,6 +365,26 @@ def _free_name(directory: Path, engagement_id: str) -> Path:
         target = directory / "{}.{}.zip".format(first, number)
         number += 1
     return target
+
+
+def _record_deleted(engagement_id: str, detail: dict[str, str]) -> None:
+    try:
+        _record("delete", "ok", engagement_id, detail)
+    except JournalError as error:
+        raise JournalError(
+            "The data of {} was deleted, but its end was not logged.\n{}".format(
+                engagement_id, error
+            )
+        ) from error
+
+
+def _with_record(action: str, engagement_id: str, failure: str) -> str:
+    """Records a failure and returns it, with a note if it could not be recorded."""
+    try:
+        _record(action, "error", engagement_id, {"error": failure})
+    except JournalError as error:
+        return "{}\nIn addition, the failure was not logged: {}".format(failure, error)
+    return failure
 
 
 def _record(action: str, result: str, engagement_id: str, detail: dict[str, str]) -> None:

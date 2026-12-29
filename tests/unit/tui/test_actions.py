@@ -29,7 +29,7 @@ def test_action_under_way_is_shown_and_not_repeated(core, monkeypatch):
         await terminal.pilot.press("x")
         await terminal.pilot.pause()
         assert terminal.text.count("stopping…") == 2
-        assert "Stop, closing" not in terminal.text
+        assert "Stop and close" not in terminal.text
         await terminal.pilot.press("x", "enter", "j", "s")
         await terminal.until(lambda: "lab-web: running" in terminal.text)
         assert core.calls == [("start", "lab-web")]

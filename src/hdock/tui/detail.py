@@ -39,7 +39,7 @@ _ON_STOPPED = (
 ACTIONS = {
     State.RUNNING: (
         ("Enter", "Open a shell", "shell"),
-        ("x", "Stop, closing its shells", "stop"),
+        ("x", "Stop and close shells", "stop"),
         ("e", "Edit its details", "details"),
         ("p", "See its scope", "scope"),
         ("t", "See its files", "files"),

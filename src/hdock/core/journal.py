@@ -27,6 +27,8 @@ ACTIONS = frozenset(
 )
 RESULTS = frozenset({"ok", "error"})
 WORKSPACE_ACTIONS = frozenset({"archive", "delete"})
+# Without a later line, what was started was interrupted.
+WORKSPACE_RESULTS = RESULTS | {"started"}
 
 # In order: each directory comes after the one that contains it.
 DIRECTORIES = ("logs", "logs/history", "logs/scope")
@@ -111,8 +113,22 @@ def entries(workspace: Path) -> list[dict[str, Any]]:
         raise JournalError(
             "Cannot read the log {}. {}".format(workspace / MANAGEMENT_LOG, error)
         ) from error
+    return _parse(content or b"")
+
+
+def workspace_entries(file: Path) -> list[dict[str, Any]]:
+    """The same with the lines that `record_workspace` adds to `file`."""
+    try:
+        return _parse(file.read_bytes())
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise JournalError("Cannot read the log {}: {}".format(file, error.strerror)) from error
+
+
+def _parse(content: bytes) -> list[dict[str, Any]]:
     found = []
-    for line in (content or b"").splitlines():
+    for line in content.splitlines():
         try:
             entry = json.loads(line)
         except (ValueError, RecursionError):
@@ -128,7 +144,7 @@ def record_workspace(
     """Records in `file` what was done to a workspace. Outlives the workspace itself."""
     if action not in WORKSPACE_ACTIONS:
         raise ValueError("Unknown action: {}".format(action))
-    if result not in RESULTS:
+    if result not in WORKSPACE_RESULTS:
         raise ValueError("Unknown result: {}".format(result))
     line = _line(action, result, {"id": engagement_id, "detail": detail})
     try:

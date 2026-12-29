@@ -5,6 +5,7 @@ import os
 import pty
 import re
 import select
+import signal
 import subprocess
 import sys
 import threading
@@ -50,6 +51,14 @@ def is_running(*args):
     return False
 
 
+def _own_terminal():
+    """As a terminal leaves it for the program."""
+    # The terminal becomes the process's own: on closing, it receives SIGHUP.
+    os.close(os.open(os.ttyname(0), os.O_RDWR))
+    # If the tests run in the background of a script, Ctrl+C is inherited as ignored.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 class Terminal:
     """Program opened in a simulated terminal, as if a person were using it."""
 
@@ -64,8 +73,7 @@ class Terminal:
             stderr=slave,
             env=env,
             start_new_session=True,
-            # The terminal becomes the process's own: on closing, it receives SIGHUP.
-            preexec_fn=lambda: os.close(os.open(os.ttyname(0), os.O_RDWR)),
+            preexec_fn=_own_terminal,
         )
         os.close(slave)
         self._reader = threading.Thread(target=self._read, daemon=True)

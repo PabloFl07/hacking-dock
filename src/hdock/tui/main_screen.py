@@ -14,7 +14,7 @@ from textual.widgets import DataTable, Static
 
 from hdock.core import clock, tools
 from hdock.core.errors import HdockError, HostError, unexpected
-from hdock.text import foreign_warning
+from hdock.text import foreign_warning, leftover_warning
 from hdock.tui import terminal
 from hdock.tui.actions import Action, Actions
 from hdock.tui.build import BuildPanel
@@ -140,9 +140,9 @@ class MainScreen(Screen[None]):
             self.reload()
 
     @work(thread=True)
-    def _read(self, with_foreign: bool, settled: list[Action]) -> None:
+    def _read(self, with_strangers: bool, settled: list[Action]) -> None:
         try:
-            self.post_message(self.Loaded(read_data(with_foreign), settled))
+            self.post_message(self.Loaded(read_data(with_strangers), settled))
         except HdockError as error:
             self.post_message(self.Failed(error, settled))
         except Exception as error:
@@ -159,6 +159,8 @@ class MainScreen(Screen[None]):
         self._images_panel.show(event.data.images, clock.now())
         for foreign in event.data.foreign:
             self.warn(foreign_warning(foreign))
+        for leftover in event.data.leftovers:
+            self.warn(leftover_warning(leftover))
 
     @on(Failed)
     def _failed(self, event: Failed) -> None:

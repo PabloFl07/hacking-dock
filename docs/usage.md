@@ -213,7 +213,7 @@ cd "$(hdock path lab-demo)"
 | Save a copy | `hdock archive ID` | Offers to delete it | Zip, and offers to delete the data |
 | Remove only the container | `hdock rm ID` | Deleted | Kept |
 | Delete everything without a copy | `hdock rm ID --data` | Deleted | Deleted |
-| Review the ones that no longer have a container | `hdock prune` | — | Asks one at a time |
+| Review the ones that no longer have a container, and [what was left halfway](#if-it-is-interrupted) | `hdock prune` | — | Asks one at a time |
 
 **To delete data you have to type the name of the engagement.** No option skips this, and it cannot be undone:
 
@@ -244,6 +244,10 @@ hdock archive lab-demo --dest /media/usb
 
 To look inside a zip, extract it wherever you like. If you extract it with its original name into the workspaces directory, `hdock ls` shows it as `no container`.
 
+### If it is interrupted
+
+If the window is closed or the power goes while archiving or deleting, a hidden zip or directory with data of the client may be left behind. `hdock ls` and the terminal interface tell you, and `hdock prune` shows each one, with its path, size and age, and offers to delete it. What changed less than 10 minutes ago is not shown, because it may still be under way.
+
 ### After `hdock rm`
 
 The directory is still there and its name is still taken. `hdock start ID` creates another container with the same image, which is also how to start from a clean one. To free the name, archive it or delete it.
@@ -254,7 +258,7 @@ The directory is still there and its name is still taken. `hdock start ID` creat
 |---|---|
 | `~/.local/share/hdock/workspaces/` | One directory per engagement |
 | `~/.local/share/hdock/shared/` | Anything you want available in every engagement. Inside it is `/shared`, read-only |
-| `~/.local/share/hdock/workspaces.log` | What was archived or deleted, when, and the path and SHA-256 of each zip |
+| `~/.local/share/hdock/workspaces.log` | What was archived or deleted, when it started and how it ended, and the path and SHA-256 of each zip |
 | `~/.config/hdock/config.toml` | Configuration, optional |
 
 Each engagement contains:
@@ -471,7 +475,7 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock archive ID [--dest DIR]` | Saves the data to a zip and offers to delete the engagement |
 | `hdock rm ID [--yes]` | Deletes the container and keeps the data. `--yes` does not ask |
 | `hdock rm ID --data` | Deletes the container and the data |
-| `hdock prune` | Reviews the engagements without a container, one at a time |
+| `hdock prune` | Reviews the engagements without a container, and what was left halfway, one at a time |
 | `hdock tui` | Opens the [terminal interface](#9-the-terminal-interface) |
 | `hdock --version` | Shows the version |
 

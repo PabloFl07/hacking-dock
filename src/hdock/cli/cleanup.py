@@ -11,7 +11,7 @@ from hdock.constants import APP_NAME
 from hdock.core import engagements, inventory, paths, workspaces
 from hdock.core.errors import HdockError, UsageError
 from hdock.core.inventory import State
-from hdock.core.workspaces import Workspace
+from hdock.core.workspaces import Leftover, Workspace
 from hdock.text import ago, archive_lines, archive_warnings, file_size
 
 _NOBODY_TO_CONFIRM = "Confirming requires a terminal, so nothing is deleted."
@@ -74,12 +74,14 @@ def rm(
 
 
 def prune() -> None:
-    """Review the engagements without a container and offer to delete them.
+    """Review the engagements without a container, and offer to delete them.
 
     They come one at a time, oldest first. To delete one you have to type its name; press Enter
     to keep it.
 
     Engagements that have a container are not touched.
+
+    Then come the leftovers of operations that were interrupted, such as a zip half written.
     """
     console.require_answers(_NOBODY_TO_CONFIRM)
     deleted = 0
@@ -95,6 +97,30 @@ def prune() -> None:
     typer.echo(
         "Deleted: {}. Kept: {}. With a container, not reviewed: {}.".format(deleted, kept, skipped)
     )
+    _review_leftovers()
+
+
+def _review_leftovers() -> None:
+    found = workspaces.leftovers()
+    if not found:
+        return
+    deleted = sum(_offer_leftover(leftover) for leftover in found)
+    typer.echo("Leftovers deleted: {}. Kept: {}.".format(deleted, len(found) - deleted))
+
+
+def _offer_leftover(leftover: Leftover) -> bool:
+    typer.secho("\nLeft behind by an interrupted " + leftover.origin, bold=True, err=True)
+    console.note("  Path:        " + str(leftover.path))
+    console.note("  Size:        " + file_size(leftover.size))
+    console.note("  Last change: " + ago(leftover.age))
+    if not console.confirm("Delete it? This cannot be undone."):
+        return False
+    try:
+        workspaces.delete_leftover(leftover)
+    except HdockError as error:
+        console.warn(str(error))
+        return False
+    return True
 
 
 def _remove_container(engagement_id: str, ask: bool) -> None:

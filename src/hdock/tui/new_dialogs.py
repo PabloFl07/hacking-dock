@@ -1,6 +1,7 @@
 """The dialogs that ask for something new: an image or an engagement."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 
 from textual import on
@@ -12,6 +13,7 @@ from textual.widgets import Button, Checkbox, Input, Label, RadioButton, RadioSe
 
 from hdock.core import images, paths
 from hdock.core.images import Image
+from hdock.core.metadata import Kind
 from hdock.tui.dialogs import ARROWS, LateScreen
 from hdock.tui.widgets import built_text
 
@@ -74,7 +76,7 @@ class BuildScreen(ModalScreen[list[str] | None]):
         self.dismiss(None)
 
 
-class _ImageButton(RadioButton):
+class _Choice(RadioButton):
     """Tells the chosen one apart by its shape, not only by its color."""
 
     @property
@@ -84,7 +86,7 @@ class _ImageButton(RadioButton):
         return "○"
 
 
-class _ImageList(RadioSet):
+class _Choices(RadioSet):
     """The arrows leave the list at its ends. Textual would go round it, with no way out."""
 
     BINDINGS = [Binding("up", "up"), Binding("down", "down")]
@@ -102,11 +104,27 @@ class _ImageList(RadioSet):
             self.action_next_button()
 
 
-class NewScreen(LateScreen[str | None]):
-    """Asks for a new engagement. Returns its ID, or None if it is not created.
+_KINDS = {
+    Kind.LAB: "lab",
+    Kind.AUDIT: "audit   [$muted]real client: needs an authorization and a scope[/]",
+}
 
-    `create` receives the dialog, the ID, the image and the description. It must not block, and
-    ends by calling `close_with` or `show_problem`: until then the dialog cannot be closed.
+
+@dataclass(frozen=True)
+class New:
+    """What was asked for."""
+
+    engagement_id: str
+    kind: Kind
+    image: Image
+    description: str
+
+
+class NewScreen(LateScreen[New | None]):
+    """Asks for a new engagement. Returns it, or None if it is not created.
+
+    `create` receives the dialog and the engagement. It must not block, and ends by calling
+    `close_with` or `show_problem`: until then the dialog cannot be closed.
     """
 
     BINDINGS = [Binding("escape", "cancel"), *ARROWS]
@@ -116,7 +134,7 @@ class NewScreen(LateScreen[str | None]):
         found: list[Image],
         workspaces_dir: str,
         now: datetime,
-        create: Callable[["NewScreen", str, Image, str], None],
+        create: Callable[["NewScreen", New], None],
     ) -> None:
         super().__init__()
         self._images = found
@@ -133,14 +151,19 @@ class NewScreen(LateScreen[str | None]):
                 # Selected on focus, the next key would delete it all after an error.
                 yield Input(id="id", select_on_focus=False)
             yield Label("3 to 40: a-z, 0-9 and hyphens", id="rule", classes="help")
-            with Horizontal(classes="row"):
+            with Horizontal(classes="row -tight"):
                 yield Label("Description", classes="label")
                 yield Input(id="text", select_on_focus=False)
             with Horizontal(classes="row"):
+                yield Label("Type", classes="label")
+                with _Choices(id="kind"):
+                    for kind, label in _KINDS.items():
+                        yield _Choice(label, value=kind == Kind.LAB)
+            with Horizontal(classes="row"):
                 yield Label("Image", classes="label")
-                with _ImageList():
+                with _Choices(id="image"):
                     for position, image in enumerate(self._images):
-                        yield _ImageButton(self._image_label(image), value=position == 0)
+                        yield _Choice(self._image_label(image), value=position == 0)
             with Horizontal(classes="row"):
                 yield Label("Workspace", classes="label")
                 yield Label("", id="path", markup=False)
@@ -188,10 +211,15 @@ class NewScreen(LateScreen[str | None]):
         engagement_id = self.query_one("#id", Input).value
         if self._creating or not paths.is_valid_engagement_id(engagement_id):
             return
-        image = self._images[self.query_one(RadioSet).pressed_index]
+        new = New(
+            engagement_id,
+            list(_KINDS)[self.query_one("#kind", RadioSet).pressed_index],
+            self._images[self.query_one("#image", RadioSet).pressed_index],
+            self.query_one("#text", Input).value,
+        )
         self.query_one("#problem").display = False
         self._set_creating(True)
-        self._create(self, engagement_id, image, self.query_one("#text", Input).value)
+        self._create(self, new)
 
     def _set_creating(self, creating: bool) -> None:
         self._creating = creating

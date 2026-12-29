@@ -5,17 +5,14 @@ from typing import Annotated
 
 import typer
 
-from hdock.cli import console
+from hdock.cli import console, editing
 from hdock.cli.arguments import EngagementId
 from hdock.constants import APP_NAME
 from hdock.core import readiness, scope_draft
-from hdock.core.documents import Report
 from hdock.core.errors import HdockError
 from hdock.core.readiness import UnrecordedScopeError
-from hdock.core.scope import Checked
-from hdock.core.scope_draft import Draft
 from hdock.core.scope_versions import Change
-from hdock.text import scope_lines
+from hdock.text import change_heading, scope_lines
 
 
 def scope(
@@ -94,7 +91,7 @@ def _record(engagement_id: str, reason: str) -> None:
     _show_change(status.change)
     typer.echo("{}: scope recorded".format(engagement_id))
     console.warn(status.warning)
-    _warn_missing(status.checked.report)
+    editing.warn_missing(status.checked.report)
 
 
 def _edit(engagement_id: str, reason: str | None) -> None:
@@ -103,7 +100,7 @@ def _edit(engagement_id: str, reason: str | None) -> None:
         'with: {} scope {} --reason "…"'.format(APP_NAME, engagement_id)
     )
     with scope_draft.open_draft(engagement_id) as draft:
-        checked = _edit_until_valid(draft)
+        checked = editing.edit_until_valid(draft)
         change = draft.change(checked.content)
         if change is not None:
             _show_change(change)
@@ -112,30 +109,14 @@ def _edit(engagement_id: str, reason: str | None) -> None:
         else:
             typer.echo("{}: the scope has not changed".format(engagement_id))
             return
-        _warn_missing(checked.report)
-        if not console.confirm("Save it?"):
-            console.cancel("nothing was saved")
+        editing.warn_missing(checked.report)
+        editing.confirm_saving()
         reason = (reason or "").strip()
         if change is not None and change.needs_reason and not reason:
             reason = _ask_reason()
         warning = draft.save(checked.content, change, reason or None)
     typer.echo("{}: scope saved".format(engagement_id))
     console.warn(warning)
-
-
-def _edit_until_valid(draft: Draft) -> Checked:
-    """What is missing in an audit can wait: only the mistakes send back to the editor."""
-    while True:
-        draft.edit()
-        checked = draft.check()
-        if checked.scope is not None:
-            return checked
-        console.warn("this is wrong, so it cannot be saved:\n" + checked.report.listing)
-        # Enter goes back: the opposite loses what was typed.
-        if not console.confirm_unless_no(
-            "Go back to the editor? If you answer no, what you typed is lost."
-        ):
-            console.cancel("nothing was saved")
 
 
 def _ask_reason() -> str:
@@ -146,21 +127,9 @@ def _ask_reason() -> str:
 
 
 def _show_change(change: Change) -> None:
-    if change.previous is None:
-        console.note("This is the scope now:")
-    elif change.before is None:
-        console.note(
-            "There is no copy of the previous version to compare it with. This is all of it:"
-        )
+    if change.before is not None:
+        editing.show_differences(change.lines)
+        return
+    console.note(change_heading(change))
     for line in change.lines:
-        color = None
-        if change.before is not None and line.startswith("+"):
-            color = typer.colors.GREEN
-        elif change.before is not None and line.startswith("-"):
-            color = typer.colors.RED
-        typer.secho("  " + line, fg=color, err=True)
-
-
-def _warn_missing(report: Report) -> None:
-    if report.problems:
-        console.warn("the audit will not start until this is complete:\n" + report.listing)
+        console.note("  " + line)

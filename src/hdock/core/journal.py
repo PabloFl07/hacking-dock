@@ -21,6 +21,7 @@ ACTIONS = frozenset(
         "shell_close",
         "rm",
         "scope",
+        "edit",
         RESTORED,
     }
 )

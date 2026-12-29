@@ -1,5 +1,32 @@
+from pathlib import Path
+
+import pytest
+
+from hdock.core.documents import Problem
+from hdock.core.readiness import Validation
 from hdock.core.scope import Scope, Target, TargetType, Window
-from hdock.text import scope_lines
+from hdock.text import not_ready_text, scope_lines
+
+
+@pytest.mark.parametrize(
+    ("count", "has_mistakes", "expected"),
+    [
+        (0, False, None),
+        (1, False, "1 thing missing"),
+        (4, False, "4 things missing"),
+        (2, True, "2 things to fix"),
+    ],
+)
+def test_what_is_left_to_do_is_counted(count, has_mistakes, expected):
+    """It says how many things are missing, or that there is something to fix.
+
+    Case: a typo in the scope is told as something missing, and the user looks for what to add.
+    Affects: text.not_ready_text
+    How: nothing, one and several problems, and some of them mistakes.
+    """
+    problems = (Problem("scope.yaml", "targets", "is wrong"),) * count
+    validation = Validation(Path("/w"), None, None, None, problems, (), has_mistakes)
+    assert not_ready_text(validation) == expected
 
 
 def test_scope_is_shown_whole():

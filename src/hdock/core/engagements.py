@@ -22,7 +22,7 @@ from hdock.core.containers import Container
 from hdock.core.errors import HdockError, JournalError, PodmanError
 from hdock.core.inventory import Found
 from hdock.core.metadata import Engagement
-from hdock.core.readiness import UnrecordedScopeError
+from hdock.core.readiness import NotReadyError, UnrecordedScopeError
 
 _DEFAULT_TERMINAL = "xterm-256color"
 
@@ -46,6 +46,8 @@ class ShellResult:
 def start(engagement_id: str) -> ActionResult:
     """Starts the container, if both files of the engagement are complete and valid.
 
+    If they are not, it raises `NotReadyError`.
+
     If there is no container, it creates another one like the first, with the same image. Without
     that image it raises `HdockError`.
 
@@ -61,11 +63,10 @@ def start(engagement_id: str) -> ActionResult:
 def _start(engagement_id: str) -> tuple[ActionResult, dict[str, Any]]:
     """The result, and what the log has to say about the moment it is done."""
     found = inventory.find(engagement_id)
-    validation = readiness.check_files(found)
+    found.check_workspace()
+    validation = readiness.check_files(found.path)
     if validation.problems:
-        raise HdockError(
-            "{} is not ready. Fix this first:\n{}".format(engagement_id, validation.summary)
-        )
+        raise NotReadyError(engagement_id, validation)
     engagement = validation.engagement
     _check_container(found, engagement)
     change = scope_versions.find_change(found.path, validation.scope_content)

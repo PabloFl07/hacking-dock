@@ -77,7 +77,7 @@ def runtime_dir() -> Path:
     value = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     if not value.is_absolute() or not value.is_dir():
         raise HdockError(
-            "Editing the scope needs a private directory in memory, and $XDG_RUNTIME_DIR does not "
+            "Editing needs a private directory in memory, and $XDG_RUNTIME_DIR does not "
             "say where it is. Log in normally, without su or sudo, or edit the file by hand."
         )
     return value
@@ -120,6 +120,14 @@ def user_file(path: Path) -> Path:
         return path.expanduser().resolve()
     except (RuntimeError, OSError) as error:
         raise HdockError("Cannot use the path {}: {}".format(path, error)) from error
+
+
+def is_file(path: Path) -> bool:
+    """Like the method of `Path`, which fails if the name is too long or has no permission."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def ensure_base_dirs() -> None:

@@ -8,6 +8,8 @@ from typing import NoReturn
 
 import typer
 
+from hdock.cli import line_editor
+from hdock.cli.line_editor import Completer
 from hdock.core.engagements import ActionResult
 from hdock.core.errors import UsageError
 
@@ -59,9 +61,12 @@ def require_terminal(reason: str) -> None:
         raise UsageError(reason)
 
 
-def ask(question: str) -> str:
-    """Empty if the user presses Enter, or there is nothing else to read."""
-    return _answer(question + " ") or ""
+def ask(question: str, completer: Completer | None = None) -> str:
+    """Empty if the user presses Enter, or there is nothing else to read.
+
+    `completer` is what Tab does.
+    """
+    return _answer(question + " ", completer) or ""
 
 
 def confirm(question: str) -> bool:
@@ -80,10 +85,12 @@ def cancel(consequence: str) -> NoReturn:
     raise typer.Exit(1)
 
 
-def _answer(question: str) -> str | None:
+def _answer(question: str, completer: Completer | None = None) -> str | None:
     """None if there is nothing else to read."""
-    typer.echo(question, err=True, nl=False)
     try:
+        if line_editor.is_usable():
+            return line_editor.ask(question, completer)
+        typer.echo(question, err=True, nl=False)
         return input()
     except EOFError:
         return None

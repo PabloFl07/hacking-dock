@@ -231,7 +231,7 @@ def test_scope_changes_in_a_real_terminal(real, tmp_path):
     editor.chmod(0o700)
     # The real one: Podman uses it too.
     runtime = Path(real.env["XDG_RUNTIME_DIR"])
-    before = set(runtime.glob("hdock-scope-*"))
+    before = set(runtime.glob("hdock-*"))
     real.env["EDITOR"] = "'{}'".format(editor)
     real.env.pop("VISUAL", None)
     edition = real.terminal("scope", "lab-one", "--edit", "--reason", "More")
@@ -241,4 +241,4 @@ def test_scope_changes_in_a_real_terminal(real, tmp_path):
     assert edition.wait() == 0
     assert file.read_text(encoding="utf-8").endswith("# By hand\n# In the editor\n")
     assert read_actions(workspace) == ["create", "scope", "start", "scope", "scope"]
-    assert set(runtime.glob("hdock-scope-*")) <= before
+    assert set(runtime.glob("hdock-*")) <= before

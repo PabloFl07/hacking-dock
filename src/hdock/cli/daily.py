@@ -10,6 +10,7 @@ import typer
 
 from hdock.cli import console
 from hdock.cli.arguments import EngagementId
+from hdock.cli.line_editor import Completer
 from hdock.cli.scope import explaining_changes
 from hdock.constants import APP_NAME, MAX_IMAGE_AGE_DAYS
 from hdock.core import (
@@ -21,6 +22,7 @@ from hdock.core import (
     paths,
     readiness,
     scope,
+    typed_paths,
     workspaces,
 )
 from hdock.core.engagements import ActionResult
@@ -28,7 +30,15 @@ from hdock.core.errors import HdockError, UsageError
 from hdock.core.images import Image
 from hdock.core.inventory import EngagementStatus, State
 from hdock.core.metadata import AuditDetails, Authorization, Kind
-from hdock.text import DATE_FORMAT, ago, file_size, foreign_warning, modes_text, ready_lines
+from hdock.text import (
+    DATE_FORMAT,
+    ago,
+    file_size,
+    foreign_warning,
+    kind_text,
+    modes_text,
+    ready_lines,
+)
 
 
 def create(
@@ -55,6 +65,17 @@ def create(
             help="Signed document of an audit. Only its name and SHA-256 are stored.",
         ),
     ] = None,
+    client: Annotated[
+        str | None, typer.Option("--client", metavar="NAME", help="Client of an audit.")
+    ] = None,
+    start_day: Annotated[
+        str | None,
+        typer.Option("--start", metavar="DATE", help="First day of an audit: YYYY-MM-DD."),
+    ] = None,
+    end_day: Annotated[
+        str | None,
+        typer.Option("--end", metavar="DATE", help="Expected last day of an audit: YYYY-MM-DD."),
+    ] = None,
     scope_file: Annotated[
         Path | None,
         typer.Option("--scope", metavar="FILE", help="Copy this scope.yaml, if it is valid."),
@@ -64,12 +85,13 @@ def create(
 
     Choose the image with --modes or --image. If anything fails, nothing is left half done.
 
-    With --type audit it asks for the client, the dates and the authorization. You can leave
-    anything empty and fill it in later, but it will not start until it is complete.
+    With --type audit it asks for the client, the dates and the authorization, unless you give
+    them as options. You can leave anything empty and fill it in later with "hdock edit", but it
+    will not start until it is complete.
     """
     paths.validate_engagement_id(engagement_id)
-    if authorization is not None and kind != Kind.AUDIT:
-        raise UsageError("--authorization is only for audits. Add --type audit.")
+    if kind != Kind.AUDIT:
+        _reject_audit_options(authorization, client, start_day, end_day)
     metadata.parse_text(description)
     image = _choose_image(modes, image_reference)
     scope_content = None
@@ -77,7 +99,8 @@ def create(
         scope_content = scope.read_prepared(scope_file)
     audit = None
     if kind == Kind.AUDIT:
-        audit = _audit_details(engagement_id, authorization)
+        given = _given_details(authorization, client, start_day, end_day)
+        audit = _complete_details(engagement_id, given)
     engagement = creation.create(engagement_id, image, description, audit, scope_content)
     typer.echo("Engagement: " + engagement.id)
     typer.echo("Image:      " + engagement.image_tag)
@@ -158,7 +181,7 @@ def ls(
             "There are no engagements. Create one with: {} create ID --modes MODES".format(APP_NAME)
         )
         return
-    header = ("ID", "STATE", "MODES", "IMAGE", "CREATED")
+    header = ("ID", "TYPE", "STATE", "MODES", "IMAGE", "CREATED")
     rows = [_row(status) for status in statuses]
     if size:
         header += ("SIZE", "LAST CHANGE")
@@ -205,30 +228,60 @@ def _choose_image(modes: str | None, reference: str | None) -> Image:
     return image
 
 
-def _audit_details(engagement_id: str, authorization: Path | None) -> AuditDetails:
-    """What is known of the audit: the document, if it was given, and what the user answers."""
+def _reject_audit_options(
+    authorization: Path | None, client: str | None, start: str | None, end: str | None
+) -> None:
+    options = {"--authorization": authorization, "--client": client, "--start": start, "--end": end}
+    for name, value in options.items():
+        if value is not None:
+            raise UsageError("{} is only for audits. Add --type audit.".format(name))
+
+
+def _given_details(
+    authorization: Path | None, client: str | None, start: str | None, end: str | None
+) -> AuditDetails:
+    """What is known of the audit from the options. An empty one counts as not given."""
+    first = None
+    last = None
     document = Authorization()
+    if client is not None:
+        client = metadata.parse_text(client).strip()
+    if start:
+        first = metadata.parse_day(start)
+    if end:
+        last = metadata.parse_day(end, not_before=first)
     if authorization is not None:
         document = metadata.identify_document(authorization)
+    return AuditDetails(client or None, first, last, document)
+
+
+def _complete_details(engagement_id: str, given: AuditDetails) -> AuditDetails:
+    """Asks for what an audit needs and was not given, if there is somebody to answer."""
     if not console.can_ask():
-        return AuditDetails(authorization=document)
+        return given
     creation.check_available(engagement_id)
-    return _ask_audit_details(document)
-
-
-def _ask_audit_details(document: Authorization) -> AuditDetails:
-    """Asks for what an audit needs. The document only if it was not given."""
     console.note("Press Enter to leave anything empty and fill it in later.")
-    client = _ask_until_valid("Client:", metadata.parse_text)
-    start = _ask_until_valid("Start date (YYYY-MM-DD):", metadata.parse_day)
-    expected_end = _ask_until_valid(
-        "Expected end date (YYYY-MM-DD):",
-        lambda answer: metadata.parse_day(answer, not_before=start),
-    )
+    client = given.client
+    start = given.start
+    expected_end = given.expected_end
+    document = given.authorization
+    if client is None:
+        client = _ask_until_valid("Client:", metadata.parse_text)
+    if start is None:
+        start = _ask_until_valid(
+            "Start date (YYYY-MM-DD):",
+            lambda answer: metadata.parse_day(answer, not_after=expected_end),
+        )
+    if expected_end is None:
+        expected_end = _ask_until_valid(
+            "Expected end date (YYYY-MM-DD):",
+            lambda answer: metadata.parse_day(answer, not_before=start),
+        )
     if document.document is None:
         found = _ask_until_valid(
             "Signed authorization (path of the file):",
-            lambda answer: metadata.identify_document(Path(answer)),
+            lambda answer: metadata.identify_document(typed_paths.parse(answer)),
+            typed_paths.completions,
         )
         document = found or document
     signer = _ask_until_valid("Who signs it (name and position):", metadata.parse_text)
@@ -241,10 +294,12 @@ def _ask_audit_details(document: Authorization) -> AuditDetails:
     )
 
 
-def _ask_until_valid[Answer](question: str, parse: Callable[[str], Answer]) -> Answer | None:
-    """None if it is left empty."""
+def _ask_until_valid[Answer](
+    question: str, parse: Callable[[str], Answer], completer: Completer | None = None
+) -> Answer | None:
+    """None if it is left empty. `completer` is what Tab does."""
     while True:
-        answer = console.ask(question).strip()
+        answer = console.ask(question, completer).strip()
         if not answer:
             return None
         try:
@@ -253,14 +308,21 @@ def _ask_until_valid[Answer](question: str, parse: Callable[[str], Answer]) -> A
             console.warn(str(error))
 
 
-def _row(status: EngagementStatus) -> tuple[str, str, str, str, str]:
+def _row(status: EngagementStatus) -> tuple[str, ...]:
     image = "-"
     created = "-"
     if status.engagement is not None:
         image = status.engagement.image_tag
     if status.created_at is not None:
         created = status.created_at.strftime(DATE_FORMAT)
-    return status.id, status.state.value, modes_text(status.modes), image, created
+    return (
+        status.id,
+        kind_text(status),
+        status.state.value,
+        modes_text(status.modes),
+        image,
+        created,
+    )
 
 
 def _usage(status: EngagementStatus) -> tuple[str, str]:

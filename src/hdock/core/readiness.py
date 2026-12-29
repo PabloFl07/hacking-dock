@@ -8,7 +8,6 @@ from hdock.constants import APP_NAME
 from hdock.core import clock, inventory, journal, metadata, scope, scope_versions
 from hdock.core.documents import Problem
 from hdock.core.errors import HdockError, UsageError
-from hdock.core.inventory import Found
 from hdock.core.metadata import Engagement, Kind
 from hdock.core.scope import Checked, Scope
 from hdock.core.scope_versions import Change
@@ -20,6 +19,7 @@ class Validation:
 
     `engagement` and `scope` are None if they cannot be used. The problems prevent starting it;
     the warnings do not. `scope_content` is what was checked, None if it could not be read.
+    Without `has_mistakes`, the problems are only things that an audit still needs.
     """
 
     workspace: Path
@@ -28,6 +28,7 @@ class Validation:
     scope_content: bytes | None
     problems: tuple[Problem, ...]
     warnings: tuple[Problem, ...]
+    has_mistakes: bool
 
     @property
     def summary(self) -> str:
@@ -56,6 +57,16 @@ class ScopeStatus:
     warning: str | None = None
 
 
+class NotReadyError(HdockError):
+    """Something is missing or wrong in the files of the engagement."""
+
+    def __init__(self, engagement_id: str, validation: Validation) -> None:
+        super().__init__(
+            "{} is not ready. Fix this first:\n{}".format(engagement_id, validation.summary)
+        )
+        self.validation = validation
+
+
 class UnrecordedScopeError(HdockError):
     """The scope is not the one recorded last, or none is, and nobody has said why."""
 
@@ -73,24 +84,37 @@ class UnrecordedScopeError(HdockError):
 def validate(engagement_id: str) -> Validation:
     """Checks `engagement.yaml` and `scope.yaml`. Returns every problem, not only the first.
 
-    Raises `HdockError` if there is no workspace.
+    Raises `HdockError` if there is no workspace. It does not ask Podman.
     """
-    return check_files(inventory.find(engagement_id))
+    return check_files(inventory.workspace_path(engagement_id))
 
 
-def check_files(found: Found) -> Validation:
-    """The same, with an engagement that has already been looked for."""
-    found.check_workspace()
-    loaded = metadata.load(found.path)
-    checked = scope.load(found.path, audit=loaded.kind == Kind.AUDIT)
+def check_files(workspace: Path) -> Validation:
+    """The same, with a workspace that is known to be hdock's."""
+    loaded = metadata.load(workspace)
+    checked = scope.load(workspace, audit=loaded.kind == Kind.AUDIT)
     return Validation(
-        workspace=found.path,
+        workspace=workspace,
         engagement=loaded.engagement,
         scope=checked.scope,
         scope_content=checked.content,
         problems=(*loaded.report.problems, *checked.report.problems),
         warnings=(*loaded.report.warnings, *checked.report.warnings),
+        has_mistakes=loaded.has_mistakes or checked.has_mistakes,
     )
+
+
+def stamp(workspace: Path) -> tuple[object, ...]:
+    """Something that changes when either of the two files does, without reading them."""
+    found = []
+    for name in (metadata.FILE_NAME, scope.FILE_NAME):
+        try:
+            status = (workspace / name).lstat()
+        except OSError:
+            found.append(None)
+        else:
+            found.append((status.st_ino, status.st_size, status.st_mtime_ns))
+    return tuple(found)
 
 
 def check_dates(engagement: Engagement) -> tuple[str | None, dict[str, Any]]:
@@ -129,7 +153,7 @@ def record_scope(
     It can be incomplete, but not wrong. `expected` is the SHA-256 of what the user has seen.
     """
     status = scope_status(engagement_id)
-    if status.checked.scope is None:
+    if status.checked.has_mistakes:
         raise HdockError(
             "Cannot record {} until this is fixed:\n{}".format(
                 status.file, status.checked.report.listing
@@ -137,7 +161,7 @@ def record_scope(
         )
     change = status.change
     if expected is not None and (change is None or change.sha256 != expected):
-        raise HdockError("{} has changed again. Repeat the command.".format(status.file))
+        raise HdockError("{} has changed again. Look at it and try again.".format(status.file))
     if change is None:
         return status
     reason = (reason or "").strip() or None

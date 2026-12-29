@@ -9,11 +9,12 @@ from textual.content import Content
 from textual.message import Message
 from textual.widgets import Label, Static
 
-from hdock.core import workspaces
+from hdock.core import readiness, workspaces
 from hdock.core.errors import HdockError
 from hdock.core.inventory import EngagementStatus, State
+from hdock.core.metadata import Kind
 from hdock.core.workspaces import Workspace
-from hdock.text import ago, file_size, modes_text
+from hdock.text import ago, file_size, kind_text, modes_text, not_ready_text
 from hdock.tui.palette import Command
 from hdock.tui.widgets import (
     BUSY_STYLE,
@@ -27,6 +28,8 @@ from hdock.tui.widgets import (
 _ON_STOPPED = (
     ("Enter", "Start and open a shell", "shell"),
     ("s", "Start only", "start"),
+    ("e", "Edit its details", "details"),
+    ("p", "See its scope", "scope"),
     ("t", "See its files", "files"),
     ("o", "Open its folder", "open_folder"),
     ("a", "Archive to a zip", "archive"),
@@ -37,6 +40,8 @@ ACTIONS = {
     State.RUNNING: (
         ("Enter", "Open a shell", "shell"),
         ("x", "Stop, closing its shells", "stop"),
+        ("e", "Edit its details", "details"),
+        ("p", "See its scope", "scope"),
         ("t", "See its files", "files"),
         ("o", "Open its folder", "open_folder"),
         ("d", "Delete", "delete"),
@@ -55,10 +60,14 @@ _NO_CONTAINER = (
 
 @dataclass(frozen=True)
 class Row:
-    """An engagement of the list, with its directory as it is shown."""
+    """An engagement of the list, with its directory as it is shown.
+
+    `stamp` changes when its details or its scope do, to check again whether it can be started.
+    """
 
     status: EngagementStatus
     directory: str
+    stamp: tuple[object, ...] = ()
 
 
 def only_container(status: EngagementStatus) -> bool:
@@ -74,8 +83,12 @@ def has_spare_container(status: EngagementStatus) -> bool:
 def actions_for(status: EngagementStatus) -> tuple[tuple[str, str, str], ...]:
     found = []
     for key, label, action in ACTIONS[status.state]:
-        if action == "delete" and only_container(status):
-            label = "Delete the container"
+        if only_container(status):
+            # The files in the directory are not the ones the container was created with.
+            if action in ("details", "scope"):
+                continue
+            if action == "delete":
+                label = "Delete the container"
         found.append((key, label, action))
     return tuple(found)
 
@@ -88,6 +101,17 @@ def commands_for(status: EngagementStatus) -> list[Command]:
     return [
         Command("{}: {}".format(status.id, label), action, status.id) for label, action in options
     ]
+
+
+def _what_is_left(status: EngagementStatus) -> str | None:
+    """What is missing or wrong in its files. None if nothing, or if it does not matter."""
+    if only_container(status):
+        return None
+    try:
+        return not_ready_text(readiness.validate(status.id))
+    except (HdockError, OSError):
+        # It may have been deleted in the meantime: the next refresh will tell.
+        return None
 
 
 class Fact(Horizontal):
@@ -118,6 +142,13 @@ class Detail(VerticalScroll, can_focus=False):
         row: Row
         workspace: Workspace | None
 
+    @dataclass
+    class Checked(Message):
+        """`not_ready` is what is left to do before starting it, None if nothing."""
+
+        row: Row
+        not_ready: str | None
+
     def __init__(self) -> None:
         super().__init__(id="detail", classes="panel")
         # What it shows: the engagement and the action under way.
@@ -128,6 +159,9 @@ class Detail(VerticalScroll, can_focus=False):
         with Vertical(id="facts"):
             yield Static(id="description", markup=False)
             yield Fact("State", "-wide-only", id="state")
+            yield Static(id="not-ready", markup=False)
+            yield Fact("Type", "-wide-only", id="kind")
+            yield Fact("Client", id="client")
             yield Fact("Image", id="image")
             yield Fact("Modes", "-wide-only", id="modes")
             yield Fact("Created", id="created")
@@ -161,6 +195,9 @@ class Detail(VerticalScroll, can_focus=False):
         same_row = row == self._row
         if same_row and busy == self._busy:
             return
+        # Of the one that is on the screen, what was known stays until it is checked again.
+        if self.border_title != row.status.id:
+            self._show_readiness(None)
         self._row = row
         self._busy = busy
         if not same_row:
@@ -181,9 +218,12 @@ class Detail(VerticalScroll, can_focus=False):
         self.border_title = status.id
         description = ""
         image = UNKNOWN
+        client = None
         if status.engagement is not None:
             description = status.engagement.description
             image = status.engagement.image_tag
+            if status.engagement.kind == Kind.AUDIT:
+                client = status.engagement.client or UNKNOWN
         usage = _MEASURING
         if status.state == State.NO_WORKSPACE:
             usage = UNKNOWN
@@ -191,6 +231,9 @@ class Detail(VerticalScroll, can_focus=False):
         if warning is None and status.state == State.NO_CONTAINER:
             warning = _NO_CONTAINER
         self.query_one("#description", Static).update(description)
+        self._change("#kind", kind_text(status))
+        self._change("#client", client or "")
+        self.query_one("#client").display = client is not None
         self._change("#image", image)
         self._change("#modes", modes_text(status.modes))
         self._change("#created", created_text(status))
@@ -221,14 +264,27 @@ class Detail(VerticalScroll, can_focus=False):
             if hint.display:
                 hint.change(*actions[position])
 
+    def _show_readiness(self, not_ready: str | None) -> None:
+        text = self.query_one("#not-ready", Static)
+        text.display = not_ready is not None
+        if not_ready is not None:
+            text.update("Not ready: " + not_ready)
+
     @work(thread=True)
     def _measure(self, row: Row) -> None:
+        """First whether it can be started: going through all its files may take longer."""
+        self.post_message(self.Checked(row, _what_is_left(row.status)))
         try:
             workspace = workspaces.describe(row.status)
         except (HdockError, OSError):
             # It may have been deleted in the meantime: the next refresh will tell.
             workspace = None
         self.post_message(self.Measured(row, workspace))
+
+    @on(Checked)
+    def _checked(self, event: Checked) -> None:
+        if not is_closing(self) and event.row == self._row:
+            self._show_readiness(event.not_ready)
 
     @on(Measured)
     def _measured(self, event: Measured) -> None:

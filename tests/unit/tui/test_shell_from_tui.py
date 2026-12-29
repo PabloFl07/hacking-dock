@@ -24,7 +24,7 @@ def test_shell_gets_the_terminal_and_the_tui_comes_back(core, monkeypatch):
     async def scenario(terminal):
         await terminal.press("j", "enter")
         assert core.calls == [("shell", "lab-web", "xterm-kitty", "truecolor")]
-        assert re.search(r"lab-web +running", terminal.text)
+        assert re.search(r"lab-web +lab +running", terminal.text)
         assert "cut off" not in terminal.text
 
     use(scenario)

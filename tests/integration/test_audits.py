@@ -18,13 +18,6 @@ ANSWERS = ["ACME (made up)", "2026-12-21", "2026-12-23", "A. Person, manager", "
 
 
 @pytest.fixture
-def document(isolated_home):
-    file = isolated_home / "signed papers.pdf"
-    file.write_bytes(b"Signed")
-    return file
-
-
-@pytest.fixture
 def prepared(isolated_home):
     file = isolated_home / "prepared.yaml"
     file.write_text(SCOPE, encoding="utf-8")
@@ -175,6 +168,61 @@ def test_wrong_answers_are_asked_again(audit, document):
     assert content["authorization"]["document"] == document.name
 
 
+def test_options_avoid_their_questions(cli, audit, document):
+    """What is given as an option is stored and not asked.
+
+    Case: a script fills in the client, and hdock waits for somebody to type it again.
+    Affects: cli.create
+    How: every option there is, so that only the signer and the contact are asked for.
+    """
+    result = audit(
+        *("--client", "ACME", "--start", "2026-12-21", "--end", "2026-12-23"),
+        *("--authorization", str(document)),
+        answers=["A. Person", "555 0100"],
+    )
+    assert result.code == 0
+    for question in ("Client:", "Start date", "Expected end", "Signed authorization"):
+        assert question not in result.err
+    assert "Who signs it" in result.err
+    content = metadata_of(audit.path)
+    assert content["client"] == "ACME"
+    assert [str(content["dates"][key]) for key in ("start", "expected_end")] == ANSWERS[1:3]
+    assert content["authorization"]["signer"] == "A. Person"
+    assert content["authorization"]["emergency_contact"] == "555 0100"
+
+
+def test_start_is_checked_against_the_given_end(audit):
+    """With the end as an option, a start after it is asked again.
+
+    Case: the audit is created with its dates the wrong way round.
+    Affects: cli.create, core.metadata.parse_day
+    How: `--end` alone; the first answer for the start is a day later.
+    """
+    answers = ["", "2026-12-24", "2026-12-23", "", "", ""]
+    result = audit("--end", "2026-12-23", answers=answers)
+    assert result.code == 0
+    assert "2026-12-24 is after 2026-12-23" in result.err
+    assert "Expected end" not in result.err
+    dates = metadata_of(audit.path)["dates"]
+    assert str(dates["start"]) == str(dates["expected_end"]) == "2026-12-23"
+
+
+@pytest.mark.parametrize("written", ["'{}'", '"{}"', "{}"])
+def test_dragged_document_is_accepted(audit, document, written):
+    """The path of the document can come as a terminal writes it when a file is dragged there.
+
+    Case: the path arrives in quotes and hdock says that the file does not exist.
+    Affects: cli.create, core.typed_paths.parse
+    How: a path with a space, in both kinds of quotes and with the space escaped.
+    """
+    path = written.format(document)
+    if written == "{}":
+        path = path.replace(" ", "\\ ")
+    result = audit(answers=["", "", "", path, "", ""])
+    assert "There is no file" not in result.err
+    assert metadata_of(audit.path)["authorization"]["document"] == document.name
+
+
 @pytest.mark.parametrize(
     ("options", "code", "reason"),
     [
@@ -183,6 +231,12 @@ def test_wrong_answers_are_asked_again(audit, document):
         (["--scope", "{home}/missing.yaml"], 1, "it is missing"),
         (["--scope", "{home}/wrong.yaml"], 1, "exluded is unknown"),
         (["--type", "lab", "--authorization", "{home}/wrong.yaml"], 2, "only for audits"),
+        (["--type", "lab", "--client", "ACME"], 2, "--client is only for audits"),
+        (["--type", "lab", "--start", "2026-12-21"], 2, "--start is only for audits"),
+        (["--type", "lab", "--end", "2026-12-21"], 2, "--end is only for audits"),
+        (["--start", "21/12/2026"], 2, "Write the date like"),
+        (["--start", "2026-12-21", "--end", "2026-12-20"], 2, "is before 2026-12-21"),
+        (["--client", "a\x1bb"], 2, "control characters"),
         (["--type", "real"], 2, "real"),
     ],
 )
@@ -192,7 +246,8 @@ def test_wrong_options_create_nothing(cli, podman, audit, isolated_home, options
     Case: an audit is left with another scope than the one agreed, or the mistake is told after
         answering everything.
     Affects: cli.create, core.scope.read_prepared, core.metadata.identify_document
-    How: files that do not exist or are not valid, an authorization for a lab and another type.
+    How: files that do not exist or are not valid, the data of an audit for a lab, wrong dates
+        and another type.
     """
     (isolated_home / "wrong.yaml").write_text(SCOPE + "exluded: []\n", encoding="utf-8")
     result = audit(*[option.format(home=isolated_home) for option in options])

@@ -8,7 +8,6 @@ import pytest
 import yaml
 
 from hdock.core import metadata
-from hdock.core.errors import HdockError
 from hdock.core.metadata import Kind, Status
 
 AUDIT = {
@@ -177,11 +176,11 @@ def test_lab_does_not_need_an_authorization(check):
     assert problems(loaded) == []
 
 
-def test_writing_keeps_what_hdock_does_not_know(workspace, check):
+def test_writing_keeps_what_hdock_does_not_know(check):
     """Writing the file changes what is asked, and keeps the fields added by hand.
 
     Case: closing an engagement deletes the user's own notes from the file.
-    Affects: core.metadata.write
+    Affects: core.metadata.rewritten
     How: an unknown field in the first level and another one in a table; then the client is
         changed and the source removed.
     """
@@ -192,24 +191,46 @@ def test_writing_keeps_what_hdock_does_not_know(workspace, check):
         "ticket",
     ]
     changed = replace(loaded.engagement, client="Other", source_ips=(), source_macs=())
-    metadata.write(workspace, changed)
-    assert metadata.read(workspace) == changed
-    content = yaml.safe_load((workspace / "engagement.yaml").read_text(encoding="utf-8"))
+    text = metadata.rewritten(loaded.content, changed)
+    assert metadata.check(text, "acme-web").engagement == changed
+    content = yaml.safe_load(text)
     assert content["ticket"] == "A-1"
     assert content["dates"]["review"] == "2027-01-20"
     assert content["source"] == {"ips": [], "macs": [], "vpn": "yes"}
 
 
-def test_damaged_file_is_not_overwritten(workspace, check):
-    """A file that cannot be read is not replaced.
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({}, False),
+        ({"client": None, "dates__start": None}, False),
+        ({"dates__expected_end": "2027-01-10"}, True),
+        ({"authorization__sha256": "abc"}, True),
+        ({"client": 7}, True),
+        ({"schema_version": 1}, True),
+    ],
+)
+def test_missing_is_not_a_mistake(check, changes, expected):
+    """What an audit still needs is told apart from what is wrong.
 
-    Case: a mistake while editing makes hdock delete everything the user had added.
-    Affects: core.metadata.write
-    How: broken YAML, and an engagement read before breaking it.
+    Case: an audit cannot be filled in little by little, or a wrong date is saved.
+    Affects: core.metadata.check
+    How: a complete audit, one that lacks data, and several mistakes, damaging the file or not.
     """
-    engagement = check().engagement
-    file = workspace / "engagement.yaml"
-    file.write_text("id: [", encoding="utf-8")
-    with pytest.raises(HdockError, match="was not changed"):
-        metadata.write(workspace, engagement)
-    assert file.read_text(encoding="utf-8") == "id: ["
+    assert check(**changes).has_mistakes == expected
+
+
+def test_what_can_be_read_of_a_damaged_file_is_known(check):
+    """With a damaged field, the others are still read, and it is known which one it was.
+
+    Case: fixing a typo in the client allows changing the image without anyone noticing.
+    Affects: core.metadata.check, core.documents.Report.affects
+    How: a client that is a number and a list of modes with something that is not text.
+    """
+    loaded = check(client=7, image__modes=["light", 3])
+    assert loaded.engagement is None
+    assert loaded.readable.client is None
+    assert loaded.readable.image_id == "sha256:1"
+    affected = {"client", "image", "image.modes"}
+    for field in (*affected, "image.id", "clients", "status"):
+        assert loaded.report.affects(field) == (field in affected)

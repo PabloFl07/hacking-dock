@@ -34,19 +34,34 @@ class LateScreen[Result](ModalScreen[Result]):
             self.dismiss(self._late_results.pop())
 
 
-class _MessageScreen(ModalScreen[None]):
-    """A text and a button to close it. The text can be selected, to copy the commands in it."""
+class MessageScreen(ModalScreen[str | None]):
+    """A text and what can be done about it. The text can be selected, to copy the commands in it.
+
+    `choices` are the names of the buttons, by what is returned with each one. Closing it returns
+    None.
+    """
 
     BINDINGS = [
         Binding("escape", "dismiss(None)"),
         Binding("up", "scroll(-1)"),
         Binding("down", "scroll(1)"),
+        Binding("left", "app.focus_previous"),
+        Binding("right", "app.focus_next"),
     ]
 
-    def __init__(self, title: str, message: str, classes: str = "") -> None:
+    def __init__(
+        self,
+        title: str,
+        message: str,
+        classes: str = "",
+        choices: dict[str, str] | None = None,
+        close: str = "Close",
+    ) -> None:
         super().__init__()
         self._texts = (title, message)
         self._dialog_classes = classes
+        self._choices = choices or {}
+        self._close_label = close
 
     def compose(self) -> ComposeResult:
         title, message = self._texts
@@ -55,25 +70,30 @@ class _MessageScreen(ModalScreen[None]):
             with VerticalScroll(classes="row", can_focus=False):
                 yield Static(message, id="message", markup=False)
             with Horizontal(classes="buttons"):
-                yield Button("Close", id="close")
+                for choice, label in self._choices.items():
+                    yield Button(label, id=choice, classes="-primary")
+                yield Button(self._close_label, id="close")
 
     def action_scroll(self, lines: int) -> None:
-        """The button has the focus, so the text does not get the keys."""
+        """The buttons have the focus, so the text does not get the keys."""
         self.query_one(VerticalScroll).scroll_relative(y=lines, animate=False)
 
-    @on(Button.Pressed, "#close")
-    def _close(self) -> None:
-        self.dismiss(None)
+    @on(Button.Pressed)
+    def _chosen(self, event: Button.Pressed) -> None:
+        if event.button.id in self._choices:
+            self.dismiss(event.button.id)
+        else:
+            self.dismiss(None)
 
 
-class ErrorScreen(_MessageScreen):
+class ErrorScreen(MessageScreen):
     """The whole message of an error."""
 
     def __init__(self, message: str) -> None:
         super().__init__("Error", message, "-danger")
 
 
-class NoticeScreen(_MessageScreen):
+class NoticeScreen(MessageScreen):
     """Why something cannot be done now."""
 
 

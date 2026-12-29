@@ -104,13 +104,27 @@ hdock create lab-demo --modes light --description "Test lab"
 hdock create acme-web --modes light --type audit --authorization signed.pdf --scope scope.yaml
 ```
 
-It asks for the client, the dates, who signs the authorization and an emergency contact.
+It asks for the client, the dates, the signed document, who signs it and an emergency contact. `--client`, `--start`, `--end` and `--authorization` avoid their questions.
 
-- **Press `Enter` to leave anything empty.** To fill it in later, edit `engagement.yaml`: every field is already there. Until it is complete, the audit does not start.
-- **The signed document is not copied.** Only its name and its SHA-256 are stored. If you get it later, calculate it with `sha256sum`.
+- **Press `Enter` to leave anything empty.** You can [fill it in later](#change-the-details). Until it is complete, the audit does not start.
+- **The signed document is not copied.** Only its name and its SHA-256 are stored. `Tab` completes its path, and you can also drag the file to the terminal.
 - **The scope needs** at least one target, and the days, hours and time zone of the window.
 - Before the start date, or after the expected end, `start` and `shell` warn you and log it, but go on.
 - Without a terminal it asks nothing, and leaves empty whatever is missing.
+
+### Change the details
+
+```bash
+hdock edit acme-web                              # client, dates, authorization, description…
+hdock edit acme-web --authorization signed.pdf   # only the signed document
+```
+
+It opens a copy of `engagement.yaml` in your editor, in the same way as [the scope](#change-the-scope): it shows you the differences, asks before saving, and lets you go back if there is a mistake. It works at any moment, with the container running too.
+
+- **Some fields are only changed by `hdock`:** the type, the image, the status, and the creation and closing dates.
+- **Each change is recorded** in `logs/management.log`, with the value before and after. `hdock` does not notice what you change directly in the file.
+- **`--authorization` rewrites the file**, so the comments in it are lost. The form of the [terminal interface](#9-the-terminal-interface) does the same.
+- If `engagement.yaml` is damaged, this command can still open it.
 
 ### Change the scope
 
@@ -121,7 +135,7 @@ hdock scope acme-web --edit --reason "The client adds a server"
 
 `--edit` opens a copy in your editor: the one in `$VISUAL` or, without it, in `$EDITOR`. If your editor opens in its own window, it needs the option to wait, as in `code --wait`. When you close it, it shows you the differences and asks before saving. If there is a mistake, you can go back to the editor; if an audit is only missing something, it is saved, but it does not start until it is complete.
 
-You can also edit `scope.yaml` directly. Then `start` and `shell` show you what has changed and ask why. The terminal interface and scripts cannot ask, so they refuse until you record it:
+You can also edit `scope.yaml` directly. Then `start` and `shell` show you what has changed and ask why, also in the terminal interface. A script cannot answer, so there they refuse until you record it:
 
 ```bash
 hdock scope acme-web --reason "The client adds a server"
@@ -248,12 +262,12 @@ Each engagement contains:
 | Path | Contents |
 |---|---|
 | `.hdock` | Identifies the directory as `hdock`'s. Do not change or delete it |
-| `engagement.yaml` | Name, description, date and the exact image it uses |
+| `engagement.yaml` | Name, type, description, dates and the exact image it uses. In an audit, also the client and the authorization |
 | `scope.yaml` | What may be tested, what may not, and when. It starts empty, with examples |
 | `notes/` | Your notes. In `findings/` there is a template to copy |
 | `evidence/` | Screenshots, tool output and files |
 | `logs/history/commands.jsonl` | The shell commands |
-| `logs/management.log` | What you do with `hdock`, and who does it: create, start, stop, change the scope… |
+| `logs/management.log` | What you do with `hdock`, and who does it: create, start, stop, change the details or the scope… |
 | `logs/scope/` | Each version of `scope.yaml`, named after its SHA-256 |
 
 `hdock` only touches the directories it has created. If you put one of your own there, or copy or rename an engagement, it warns you that it is not a workspace of its own and ignores it.
@@ -343,6 +357,8 @@ It shows the engagements, the images and the details of the selected engagement,
 | `Enter` | Opens a shell, starting the container if needed. On leaving it, you are back in the interface | `running`, `stopped`, `no container` |
 | `s` | Starts the container, creating it again if it was deleted | `stopped`, `no container` |
 | `x` | Stops the container and closes its shells, without asking | `running` |
+| `e` | Changes [its details](#prepare-an-audit) in a form | `running`, `stopped`, `no container` |
+| `p` | Shows what is permitted: its scope. `e` there opens it in your editor | `running`, `stopped`, `no container` |
 | `t` | Shows [its files](#the-files-of-an-engagement) as a tree | `running`, `stopped`, `no container` |
 | `o` | Opens its directory in your file manager | `running`, `stopped`, `no container` |
 | `a` | Archives to a zip, and offers to delete the engagement | `stopped`, `no container` |
@@ -363,6 +379,15 @@ It shows the engagements, the images and the details of the selected engagement,
 - **The filter** looks for the text in the ID, the description, the state and the modes, ignoring case and accents: `web`, `running`, `light`… `Enter` goes back to the list with the filter on.
 - **`Shift+P`** also has `Delete only the container`, which keeps the data like `hdock rm ID`.
 - **If you quit halfway through something**, the terminal waits for it to finish. A build is cancelled instead, after asking you.
+
+### Prepare an audit
+
+1. `n` creates it: choose the type `audit`. Its form opens next, and you can close it and go on later with `e`.
+2. Fill in the form. Leave empty what you do not know yet. `→` accepts the path that is suggested for the signed document. In a lab, the form only has the description.
+3. `p` and then `e` open the scope in your editor. When you close it, you see the differences and choose whether to save them.
+4. `s` or `Enter` start it.
+
+The details of the engagement say what is left, as in `Not ready: 4 things missing`. If you start it before that, it lists everything and takes you to where it is written. If you changed `scope.yaml` directly, it shows you the differences, asks why and goes on.
 
 ### The files of an engagement
 
@@ -432,10 +457,12 @@ Run the command again with `--debug` right after `hdock`, to see the full traceb
 | `hdock build MODES [--verbose] [--base-digest D] [--cache]` | Builds an image |
 | `hdock images` | Lists the images |
 | `hdock create ID [--modes M] [--image I] [--description T] [--scope F]` | Creates an engagement. Needs `--modes` or `--image` |
-| `hdock create ID --type audit [--authorization F] …` | Creates an audit, asking for its data |
+| `hdock create ID --type audit [--client T] [--start D] [--end D] [--authorization F] …` | Creates an audit, asking for the rest of its details |
 | `hdock start ID` | Starts the container, or creates it again with the same image if it was deleted |
 | `hdock shell ID` | Opens a shell. Starts the container if needed |
 | `hdock stop ID` | Stops the container and closes its shells |
+| `hdock edit ID` | Edits the details, checks them and records the change |
+| `hdock edit ID --authorization F` | Changes the signed document of an audit |
 | `hdock scope ID` | Shows the scope and checks it |
 | `hdock scope ID --edit [--reason T]` | Edits the scope, checks it and records the change |
 | `hdock scope ID --reason T` | Records a change made by hand |

@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 import hdock
-from hdock.cli import cleanup, daily, preparation, scope
+from hdock.cli import cleanup, daily, edit, preparation, scope
 from hdock.constants import APP_NAME
 from hdock.core.errors import HdockError, unexpected
 
@@ -89,6 +89,13 @@ _add(_DAILY, "create", daily.create, "create lab-demo --modes light")
 _add(_DAILY, "start", daily.start, "start lab-demo")
 _add(_DAILY, "shell", daily.shell, "shell lab-demo")
 _add(_DAILY, "stop", daily.stop, "stop lab-demo")
+_add(
+    _DAILY,
+    "edit",
+    edit.edit,
+    "edit acme-web",
+    "edit acme-web --authorization signed.pdf",
+)
 _add(
     _DAILY,
     "scope",

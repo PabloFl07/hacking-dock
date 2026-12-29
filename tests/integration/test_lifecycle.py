@@ -161,7 +161,7 @@ def test_removal_needs_an_explicit_yes(cli, podman, lab, answers, terminal, code
 
 
 def test_list_shows_every_state_in_order(cli, podman, image, workspaces):
-    """`ls` shows every engagement with its state, sorted by id.
+    """`ls` shows every engagement with its type and its state, sorted by id.
 
     Case: an engagement without a container or a workspace drops off the list and is forgotten.
     Affects: core.inventory.list_all, cli.ls
@@ -180,12 +180,12 @@ def test_list_shows_every_state_in_order(cli, podman, image, workspaces):
 
     assert result.code == 0
     rows = [line.split("  ") for line in result.out.splitlines()[1:]]
-    found = [(row[0], [cell for cell in row[1:] if cell][0].strip()) for row in rows]
+    found = [[cell.strip() for cell in row if cell][:3] for row in rows]
     assert found == [
-        ("lab-a", "running"),
-        ("lab-b", "stopped"),
-        ("lab-c", "no container"),
-        ("lab-d", "no workspace"),
+        ["lab-a", "lab", "running"],
+        ["lab-b", "lab", "stopped"],
+        ["lab-c", "lab", "no container"],
+        ["lab-d", "-", "no workspace"],
     ]
     assert "lab-d" in result.err
 

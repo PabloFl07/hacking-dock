@@ -4,14 +4,11 @@ import re
 import threading
 
 import pytest
-from driver import NARROW, use
+from driver import use
 
 from hdock.core import engagements, inventory
 from hdock.core.engagements import ActionResult
 from hdock.core.errors import PodmanError
-from hdock.core.readiness import UnrecordedScopeError
-from hdock.core.scope_versions import Change
-from hdock.tui.dialogs import ErrorScreen
 
 
 def test_action_under_way_is_shown_and_not_repeated(core, monkeypatch):
@@ -45,7 +42,7 @@ def test_action_under_way_is_shown_and_not_repeated(core, monkeypatch):
         assert core.calls == [("start", "lab-web"), ("stop", "lab-demo")]
         assert "lab-demo: stopped" in terminal.text
         assert "stopping…" not in terminal.text
-        assert re.search(r"lab-demo +stopped", terminal.text)
+        assert re.search(r"lab-demo +lab +stopped", terminal.text)
 
     monkeypatch.setattr(engagements, "stop", slow)
     try:
@@ -80,7 +77,7 @@ def test_old_read_does_not_undo_an_action(core, monkeypatch):
         states = set()
 
         def ended():
-            states.update(re.findall(r"lab-demo +(running|stopped) ", terminal.text))
+            states.update(re.findall(r"lab-demo +lab +(running|stopped) ", terminal.text))
             return core.reads == 3 and "stopping…" not in terminal.text
 
         await terminal.until(ended)
@@ -133,37 +130,9 @@ def test_failed_action_does_not_close_the_tui(core):
         assert "Podman failed" in terminal.text
         assert "port already in use" in terminal.text
         await terminal.press("escape")
-        assert re.search(r"lab-web +stopped", terminal.text)
+        assert re.search(r"lab-web +lab +stopped", terminal.text)
         core.action_error = None
         await terminal.press("s")
-        assert re.search(r"lab-web +running", terminal.text)
+        assert re.search(r"lab-web +lab +running", terminal.text)
 
     use(scenario)
-
-
-@pytest.mark.parametrize("key", ["s", "enter"])
-def test_unrecorded_scope_says_what_to_run(core, key):
-    """If the scope is not recorded, the TUI shows whole the command that records it.
-
-    Case: the command is cut off at 80x24, and there is no way to go on from the TUI.
-    Affects: core.readiness.UnrecordedScopeError, tui.dialogs.ErrorScreen
-    How: the longest identifier, on starting and on opening a shell.
-    """
-    change = Change(None, "0" * 64, None, b"", needs_reason=True)
-    error = UnrecordedScopeError("a" * 40, change)
-
-    def fail():
-        raise error
-
-    core.action_error = error
-    core.shell = fail
-
-    async def scenario(terminal):
-        terminal.main.query_one("#engagements").select("lab-web")
-        await terminal.press(key)
-        assert isinstance(terminal.app.screen, ErrorScreen)
-        text = " ".join(terminal.text.replace("│", " ").split())
-        assert 'hdock scope {} --reason "…"'.format("a" * 40) in text
-        assert "Close" in text
-
-    use(scenario, NARROW)

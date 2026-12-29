@@ -4,6 +4,7 @@ import fcntl
 import struct
 import subprocess
 import termios
+from pathlib import Path
 
 import pytest
 from real_podman import IMAGE_LABEL, Shell, podman, read_actions, wait_until
@@ -25,7 +26,15 @@ class RealTui(Shell):
 
 
 @pytest.fixture
-def tui(real):
+def tui(real, tmp_path):
+    # An editor that needs the terminal: what is typed in it is added to the file.
+    editor = tmp_path / "my editor"
+    editor.write_text(
+        '#!/bin/sh\necho "Add a line:"\nread -r line </dev/tty && echo "$line" >>"$1"\n'
+    )
+    editor.chmod(0o700)
+    real.env["EDITOR"] = "'{}'".format(editor)
+    real.env.pop("VISUAL", None)
     workspace = real.create("lab-one")
     opened = RealTui(real._command(["tui"]), real.env, workspace)
     real._terminals.append(opened)
@@ -187,3 +196,48 @@ def test_shell_from_the_palette(tui):
     tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
     tui.send("qq")
     assert tui.wait() == 0
+
+
+def test_scope_is_edited_from_the_tui(tui, real):
+    """The editor gets the terminal, and what is saved in the TUI is what starts.
+
+    Case: Textual keeps the keyboard and what is typed in the editor reaches the TUI, or the copy
+        is left behind.
+    Affects: tui.terminal.edit, tui.preparation, core.scope_draft
+    How: the scope of a new engagement with an editor that reads from the terminal; then another
+        change by hand, whose reason is asked on opening a shell, which opens.
+    """
+    # The real one: Podman uses it too.
+    runtime = Path(real.env["XDG_RUNTIME_DIR"])
+    before = set(runtime.glob("hdock-*"))
+    file = tui.workspace / "scope.yaml"
+    tui.expect_new("Restrictions:", lambda: tui.send("p"))
+    # Only then does the terminal belong to the editor.
+    tui.expect_new("Add a line:", lambda: tui.send("e"))
+    assert set(runtime.glob("hdock-*")) - before
+    tui.expect_new("+# With q and x", lambda: tui.send("# With q and x\r"))
+    tui.expect_new("scope saved", lambda: tui.send("\r"))
+    assert set(runtime.glob("hdock-*")) <= before
+    assert file.read_text(encoding="utf-8").endswith("# With q and x\n")
+    tui.expect_new("Start only", lambda: tui.send("\x1b"))
+    # Once it is shown as running, and not only told, it takes more actions.
+    tui.expect_new("Stop, closing its", lambda: tui.send("s"))
+
+    with file.open("a", encoding="utf-8") as scope:
+        scope.write("# By hand\n")
+    tui.expect_new("+# By hand", lambda: tui.send("\r"))
+    tui.send("Agreed\r")
+    wait_until(lambda: "shell_open" in read_actions(tui.workspace), "the shell to open", 30)
+    assert tui.run("true") == 0
+    tui.expect_new("Stop, closing its", lambda: tui.send("exit\r"))
+    tui.send("qq")
+    assert tui.wait() == 0
+    assert read_actions(tui.workspace) == [
+        "create",
+        "scope",
+        "scope",
+        "start",
+        "scope",
+        "shell_open",
+        "shell_close",
+    ]

@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 from driver import NARROW, WIDE, use
-from fake_core import built, engagement
+from fake_core import built, engagement, missing
 
 import hdock.tui
 from hdock.core.inventory import State
+from hdock.core.metadata import Kind
 from hdock.tui.main_screen import MainScreen
 
 
@@ -58,7 +59,7 @@ def test_missing_data_is_named(core):
 
     async def scenario(terminal):
         row = terminal.text.splitlines()[2]
-        assert re.search(r"old-lab +no workspace +- +unknown", row)
+        assert re.search(r"old-lab +- +no workspace +- +unknown", row)
         assert re.search(r"Files +unknown", terminal.text)
         assert "Its files are gone." in terminal.text
         assert core.measured == []
@@ -162,6 +163,8 @@ def test_images_replace_the_engagements_when_narrow(core):
             [
                 "Enter  Open a shell",
                 "x      Stop",
+                "e      Edit its details",
+                "p      See its scope",
                 "t      See its files",
                 "o      Open its folder",
                 "d      Delete",
@@ -174,6 +177,8 @@ def test_images_replace_the_engagements_when_narrow(core):
             [
                 "Enter  Start and open",
                 "s      Start only",
+                "e      Edit its details",
+                "p      See its scope",
                 "t      See its files",
                 "o      Open its folder",
                 "a      Archive",
@@ -187,6 +192,8 @@ def test_images_replace_the_engagements_when_narrow(core):
             [
                 "Enter  Start and open",
                 "s      Start only",
+                "e      Edit its details",
+                "p      See its scope",
                 "t      See its files",
                 "o      Open its folder",
                 "a      Archive",
@@ -202,29 +209,40 @@ def test_images_replace_the_engagements_when_narrow(core):
 def test_each_state_has_its_actions(core, state, hints, calls, files, size):
     """In each state only its actions are shown, and the other keys do nothing.
 
-    Case: `s` on an engagement that is already running does something, or an engagement without a
-        container cannot be used again.
+    Case: `s` on an engagement that is already running does something, an engagement without a
+        container cannot be used again, or its last action does not fit.
     Affects: tui.detail.ACTIONS, tui.main_screen
-    How: every key in each state; the engagement goes back to it before the next key. `t`
-        opens another screen and `d` a dialog, which Esc closes.
+    How: every key in each state, with the detail that has most to show: an audit that is not
+        ready. It goes back to its state before the next key. Some open another screen or a
+        dialog, which Esc closes.
     """
+    opened = []
+    screens = ["DetailsScreen", "ScopeScreen", "FilesScreen", "DeleteScreen"]
+    if "archive" in calls:
+        screens.insert(3, "ArchivedScreen")
+    if not files:
+        screens = ["ConfirmScreen"]
 
     async def scenario(terminal):
         shown = [hint for hint in terminal.main.query("#actions KeyHint") if hint.display]
         assert len(shown) == len(hints)
+        assert ("Not ready: 1 thing missing" in terminal.text) == files
         for hint in hints:
             assert hint in terminal.text
-        for key in ("enter", "s", "x", "t", "o", "a", "d"):
-            core.statuses = [engagement("lab-web", state)]
+        for key in ("enter", "s", "x", "e", "p", "t", "o", "a", "d"):
+            core.statuses = [engagement("lab-web", state, kind=Kind.AUDIT, client="ACME")]
             await terminal.refresh()
             await terminal.press(key)
             if terminal.app.screen is not terminal.main:
+                opened.append(type(terminal.app.screen).__name__)
                 await terminal.press("escape")
         assert sorted(call[0] for call in core.calls) == sorted(calls)
+        assert opened == screens
         assert len(core.listed) == int(files)
         await terminal.until(lambda: len(core.opened) == int(files))
 
-    core.statuses = [engagement("lab-web", state)]
+    core.statuses = [engagement("lab-web", state, kind=Kind.AUDIT, client="ACME")]
+    core.problems = missing(("scope.yaml", "targets"))
     use(scenario, size)
 
 

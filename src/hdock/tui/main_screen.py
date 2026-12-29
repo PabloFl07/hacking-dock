@@ -22,7 +22,7 @@ from hdock.tui.data import Data, read_data
 from hdock.tui.detail import Detail, Row, actions_for, commands_for, has_spare_container
 from hdock.tui.dialogs import ConfirmScreen, ErrorScreen, NoticeScreen
 from hdock.tui.flows import Flows
-from hdock.tui.new_dialogs import BuildScreen, NewScreen
+from hdock.tui.new_dialogs import BuildScreen, New, NewScreen
 from hdock.tui.palette import Command, Commands
 from hdock.tui.tables import EngagementsPanel, ImagesPanel
 from hdock.tui.widgets import KeyHint, is_closing
@@ -39,6 +39,8 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("s", "start"),
         Binding("x", "stop"),
+        Binding("e", "details"),
+        Binding("p", "scope"),
         Binding("t", "files"),
         Binding("o", "open_folder"),
         Binding("a", "archive"),
@@ -271,6 +273,12 @@ class MainScreen(Screen[None]):
     def action_shell(self) -> None:
         self._do("shell", self._flows.open_shell)
 
+    def action_details(self) -> None:
+        self._do("details", self._flows.edit_details)
+
+    def action_scope(self) -> None:
+        self._do("scope", self._flows.show_scope)
+
     def action_files(self) -> None:
         self._do("files", self._flows.show_files)
 
@@ -320,14 +328,16 @@ class MainScreen(Screen[None]):
         if build:
             self.action_build()
 
-    def _new_closed(self, engagement_id: str | None) -> None:
-        if engagement_id is not None:
-            self._created = engagement_id
+    def _new_closed(self, new: New | None) -> None:
+        if new is not None:
+            self._created = new.engagement_id
             self.remove_class("-images")
             self._engagements_panel.table.focus()
-            self.notify("{}: created".format(engagement_id), markup=False)
-        # Even without an ID: it may have been created and then fail to be logged.
+            self.notify("{}: created".format(new.engagement_id), markup=False)
+        # Even without one: it may have been created and then fail to be logged.
         self.reload_now()
+        if new is not None:
+            self._flows.created(new)
 
     # Build ------------------------------------------------------------------
 

@@ -4,9 +4,7 @@ import hashlib
 
 import pytest
 
-from hdock.core import paths
 from hdock.core.errors import JournalError
-from hdock.core.process import Result
 
 BASE = "# Agreed by phone.\nschema_version: 1\ntargets:\n  - {type: ip, value: 192.0.2.1}\n"
 MORE = BASE + "  - {type: ip, value: 192.0.2.2}\n"
@@ -25,40 +23,6 @@ def started(cli, scope_file):
     assert cli("start", "lab-one").code == 0
     assert cli("stop", "lab-one").code == 0
     return scope_file
-
-
-@pytest.fixture
-def editor(podman, monkeypatch, isolated_home):
-    """An editor that writes each of `texts` in turn. `seen` is what it found on opening."""
-
-    class Editor:
-        def __init__(self):
-            self.texts = []
-            self.seen = []
-            self.exit_code = 0
-            self.meanwhile = None
-            self.runtime = isolated_home / "runtime"
-
-        def __call__(self, args):
-            file = paths.Path(args[-1])
-            assert file.is_relative_to(self.runtime)
-            assert file.parent.stat().st_mode & 0o077 == 0
-            self.seen.append(file.read_text(encoding="utf-8"))
-            text = self.texts.pop(0)
-            if text is not None:
-                file.write_text(text, encoding="utf-8")
-            if self.meanwhile is not None:
-                self.meanwhile()
-            return Result(self.exit_code, "", "")
-
-    found = Editor()
-    found.runtime.mkdir()
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(found.runtime))
-    monkeypatch.setenv("EDITOR", "ed --wait")
-    podman.programs["ed"] = found
-    yield found
-    # Nothing of the client is left there, however it ended.
-    assert list(found.runtime.iterdir()) == []
 
 
 @pytest.fixture

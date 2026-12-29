@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from hdock.core import images, inventory, paths
+from hdock.core import images, inventory, paths, readiness
 from hdock.core.images import Image
 from hdock.core.inventory import ForeignDir
 from hdock.tui.detail import Row
@@ -21,9 +21,10 @@ class Data:
 
 def read_data(with_foreign: bool) -> Data:
     """It blocks, so it goes in a thread."""
-    rows = [
-        Row(status, short_path(paths.workspace_dir(status.id))) for status in inventory.list_all()
-    ]
+    rows = []
+    for status in inventory.list_all():
+        directory = paths.workspace_dir(status.id)
+        rows.append(Row(status, short_path(directory), readiness.stamp(directory)))
     foreign = []
     if with_foreign:
         foreign = inventory.foreign_dirs()

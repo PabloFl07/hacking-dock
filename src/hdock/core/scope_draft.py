@@ -1,12 +1,10 @@
-"""Editing `scope.yaml` on a private copy, which only replaces it once it is right."""
+"""Editing `scope.yaml`, and recording the version that results."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from hdock.constants import APP_NAME
-from hdock.core import documents, host, journal, paths, readiness, scope, scope_versions
+from hdock.core import documents, drafts, host, journal, readiness, scope, scope_versions
 from hdock.core.errors import HdockError, JournalError
 from hdock.core.scope import Checked
 from hdock.core.scope_versions import Change
@@ -15,19 +13,19 @@ from hdock.core.scope_versions import Change
 class Draft:
     """The copy. It can be edited as many times as needed before saving it."""
 
-    def __init__(self, directory: Path, target: Path, original: bytes, audit: bool) -> None:
-        self._directory = directory
+    def __init__(self, copy: Path, target: Path, original: bytes, audit: bool) -> None:
+        self._copy = copy
         self._target = target
         self._original = original
         self._audit = audit
 
     def edit(self) -> None:
         """Opens it in the user's editor and waits. Raises `HdockError` if the editor fails."""
-        host.open_editor(self._directory / scope.FILE_NAME)
+        host.open_editor(self._copy)
 
     def check(self) -> Checked:
         """Reads what the editor left."""
-        return scope.load(self._directory, self._audit)
+        return scope.load(self._copy.parent, self._audit)
 
     def change(self, content: bytes) -> Change | None:
         """Compared with the version recorded last, not with the file."""
@@ -43,8 +41,7 @@ class Draft:
         Returns a warning if part of the logs was missing.
         """
         workspace = self._target.parent
-        if documents.read_bytes(self._target) != self._original:
-            raise HdockError("{} was changed meanwhile, so nothing was saved.".format(self._target))
+        drafts.check_untouched(self._target, self._original)
         if change is None:
             documents.write_bytes(self._target, content)
             return None
@@ -66,12 +63,10 @@ class Draft:
 def open_draft(engagement_id: str) -> Iterator[Draft]:
     """The copy is deleted on leaving, whatever happens."""
     status = readiness.scope_status(engagement_id)
-    if status.checked.content is None:
+    content = status.checked.content
+    if content is None:
         raise HdockError(
             "Cannot edit {}: {}".format(status.file, status.checked.report.problems[0])
         )
-    # In memory, and out of reach of the container.
-    with TemporaryDirectory(prefix=APP_NAME + "-scope-", dir=paths.runtime_dir()) as name:
-        directory = Path(name)
-        documents.write_bytes(directory / scope.FILE_NAME, status.checked.content)
-        yield Draft(directory, status.file, status.checked.content, status.audit)
+    with drafts.private_copy(scope.FILE_NAME, content) as copy:
+        yield Draft(copy, status.file, content, status.audit)

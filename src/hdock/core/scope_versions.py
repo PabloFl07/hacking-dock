@@ -3,16 +3,14 @@
 Each one has a copy in `logs/scope/` and a line in `logs/management.log`.
 """
 
-import difflib
 import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hdock.core import confined, journal
+from hdock.core import confined, documents, journal
 from hdock.core.errors import HdockError
-from hdock.core.safe_text import printable
 
 _DIRECTORY = "logs/scope"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -44,11 +42,9 @@ class Change:
     @property
     def lines(self) -> tuple[str, ...]:
         """The differences, or the whole scope without a copy to compare it with. Safe to show."""
-        current = _lines(self.content)
         if self.before is None:
-            return tuple(current)
-        found = difflib.unified_diff(_lines(self.before), current, "before", "now", lineterm="")
-        return tuple(found)
+            return documents.lines(self.content)
+        return documents.differences(self.before, self.content)
 
 
 def find_change(workspace: Path, content: bytes) -> Change | None:
@@ -135,8 +131,3 @@ def _name(digest: str) -> str:
 
 def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
-
-
-def _lines(content: bytes) -> list[str]:
-    text = content.decode("utf-8", errors="replace")
-    return [printable(line) for line in text.removesuffix("\n").split("\n")]

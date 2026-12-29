@@ -95,27 +95,57 @@ class Engagement:
 
 @dataclass(frozen=True)
 class Loaded:
-    """`engagement` is None if the file is damaged.
+    """`engagement` is None if the file is damaged, and `content` if it could not be read.
 
-    An audit with nothing damaged but not ready to start has an engagement and problems.
+    `readable` is there even if something is damaged, which is None in it. It is None only if
+    nothing could be understood.
+
+    What an audit still needs is a problem, but not a mistake.
     """
 
+    content: bytes | None
     engagement: Engagement | None
+    readable: Engagement | None
     # Known even if something else is damaged.
     kind: Kind
     report: Report
+    has_mistakes: bool
 
 
-def load(workspace: Path) -> Loaded:
-    """Reads and checks the file. Every problem is in the report."""
+def load(directory: Path, engagement_id: str | None = None) -> Loaded:
+    """Reads and checks the file. Every problem is in the report.
+
+    `engagement_id` is for a copy: normally it is the name of the directory.
+    """
+    try:
+        content = documents.read_bytes(directory / FILE_NAME)
+    except HdockError as error:
+        report = Report(FILE_NAME)
+        report.problem("", str(error))
+        return Loaded(None, None, None, Kind.LAB, report, has_mistakes=True)
+    return check(content, engagement_id or directory.name)
+
+
+def check(content: bytes, engagement_id: str) -> Loaded:
+    """The same, with contents that are already read."""
     report = Report(FILE_NAME)
-    table = documents.load(workspace / FILE_NAME, _SCHEMA_VERSION, report)
+    table = None
+    try:
+        table = documents.versioned(documents.parse(content), _SCHEMA_VERSION, report)
+    except HdockError as error:
+        report.problem("", str(error))
     if table is None:
-        return Loaded(None, Kind.LAB, report)
-    kind = _choice(table, "type", Kind, report) or Kind.LAB
-    engagement = _engagement(table, workspace.name, kind, report)
-    _check_ready(table, kind, report)
-    return Loaded(engagement, kind, report)
+        return Loaded(content, None, None, Kind.LAB, report, has_mistakes=True)
+    kind = _choice(table, "type", Kind, report)
+    readable = _engagement(table, engagement_id, kind, report)
+    engagement = None
+    if not report.problems:
+        engagement = readable
+    _check_values(table, report)
+    has_mistakes = bool(report.problems)
+    if kind == Kind.AUDIT:
+        _check_required(table, report)
+    return Loaded(content, engagement, readable, kind or Kind.LAB, report, has_mistakes)
 
 
 def read(workspace: Path) -> Engagement:
@@ -131,22 +161,24 @@ def read(workspace: Path) -> Engagement:
 
 
 def write(workspace: Path, engagement: Engagement) -> None:
-    """Writes the file, keeping the fields that hdock does not know. Comments are lost."""
-    file = workspace / FILE_NAME
+    """Writes the file of a new engagement."""
+    documents.write(workspace / FILE_NAME, _to_yaml(engagement))
+
+
+def rewritten(previous: bytes, engagement: Engagement) -> bytes:
+    """The file with other data, keeping the fields that hdock does not know. Comments are lost.
+
+    `previous` is what the file has now. Raises `HdockError` if it cannot be understood.
+    """
     content = _to_yaml(engagement)
-    if file.exists(follow_symlinks=False):
-        try:
-            previous = documents.read(file)
-        except HdockError as error:
-            raise HdockError("{} was not changed: {}".format(file, error)) from error
-        _keep_unknown(previous, content)
-    documents.write(file, content)
+    _keep_unknown(documents.parse(previous), content)
+    return documents.dump(content)
 
 
 def identify_document(file: Path) -> Authorization:
     """Name and SHA-256 of the signed document, which is not copied anywhere."""
     path = paths.user_file(file)
-    if not path.is_file():
+    if not paths.is_file(path):
         raise HdockError("There is no file {}".format(file))
     try:
         with path.open("rb") as source:
@@ -177,19 +209,21 @@ def check_texts(engagement: Engagement) -> None:
             parse_text(text)
 
 
-def parse_day(text: str, not_before: date | None = None) -> date:
-    """Raises `UsageError` if it is not a date, or is before `not_before`."""
+def parse_day(text: str, not_before: date | None = None, not_after: date | None = None) -> date:
+    """Raises `UsageError` if it is not a date, or is not between those two, both included."""
     try:
         day = date.fromisoformat(text)
     except ValueError as error:
         raise UsageError("Write the date like 2027-01-31, not {}".format(shown(text))) from error
     if not_before is not None and day < not_before:
         raise UsageError("{} is before {}".format(day, not_before))
+    if not_after is not None and day > not_after:
+        raise UsageError("{} is after {}".format(day, not_after))
     return day
 
 
-def _engagement(table: Table, expected_id: str, kind: Kind, report: Report) -> Engagement | None:
-    """None if there is anything damaged so far."""
+def _engagement(table: Table, expected_id: str, kind: Kind | None, report: Report) -> Engagement:
+    """Whatever is damaged is None, and is in the report."""
     for field in table.unknown(_KEYS):
         report.warn(field, "is unknown, so it is ignored")
     tables = {}
@@ -203,7 +237,7 @@ def _engagement(table: Table, expected_id: str, kind: Kind, report: Report) -> E
     modes = image.texts("modes")
     if not image.entries("modes"):
         report.problem(image.path("modes"), "is missing")
-    engagement = Engagement(
+    return Engagement(
         id=_id(table, expected_id, report),
         description=table.text("description", required=True),
         created_at=dates.moment("created", required=True),
@@ -227,19 +261,10 @@ def _engagement(table: Table, expected_id: str, kind: Kind, report: Report) -> E
         source_ips=tables["source"].texts("ips"),
         source_macs=tables["source"].texts("macs"),
     )
-    if report.problems:
-        return None
-    return engagement
 
 
-def _check_ready(table: Table, kind: Kind, report: Report) -> None:
-    """What prevents starting without the file being damaged.
-
-    It reads the fields again, instead of an `Engagement`, because there may not be one: what is
-    damaged has to be told along with what is missing.
-    """
-    if kind == Kind.AUDIT:
-        _check_required(table, report)
+def _check_values(table: Table, report: Report) -> None:
+    """The mistakes that do not damage the file, but prevent starting."""
     dates = table.table("dates")
     start = dates.day("start")
     end = dates.day("expected_end")

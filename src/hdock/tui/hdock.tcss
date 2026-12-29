@@ -70,10 +70,11 @@ DataTable > .datatable--hover { background: $surface; }
 /* Detail ---------------------------------------------------------------- */
 
 #facts, #actions { height: auto; }
-#description { min-height: 1; margin-bottom: 1; }
+#facts > #description { min-height: 1; margin-bottom: 1; }
 .fact { height: 1; }
 .fact > .name { width: 10; color: $dim; }
 .fact > .value { width: 1fr; }
+#not-ready { color: $warning; text-style: bold; height: 1; }
 #warning-box { height: auto; }
 #warning { margin-bottom: 1; }
 #workspace { height: auto; margin: 1 0; }
@@ -127,7 +128,13 @@ ModalScreen { align: center middle; background: $scrim 78%; }
     max-height: 100%;
 }
 .dialog.-danger { border: round $error; border-title-color: $error; }
-#new { width: 80; }
+#new, #details-form, #scope-change { width: 80; }
+#details-form .label { width: 19; }
+#details-form .label.-invalid { color: $error; }
+#fields { max-height: 9; }
+#advice { color: $dim; }
+#differences { max-height: 11; }
+#scope-change Input { width: 1fr; }
 #delete { width: 60; }
 /* The digest fits in one line, to be copied. */
 #archived { width: 80; }
@@ -139,8 +146,9 @@ ModalScreen { align: center middle; background: $scrim 78%; }
 #modes { width: 1fr; height: auto; max-height: 10; }
 /* In cells: Textual ignores the other units here. They fit in 80 by 24. */
 .-message > VerticalScroll { max-height: 14; }
-#new RadioSet { max-height: 5; }
-#problem { max-height: 4; color: $error; }
+#new #image { max-height: 4; }
+#problem { max-height: 3; color: $error; }
+#details-form #problem { max-height: 6; }
 #path { width: 1fr; }
 
 .row { height: auto; margin-bottom: 1; }
@@ -209,7 +217,11 @@ Button:disabled { background: $surface-high; color: $muted; opacity: 1; text-opa
 
 /* Files ----------------------------------------------------------------- */
 
-FilesScreen { align: left top; background: $background; }
+FilesScreen, ScopeScreen { align: left top; background: $background; }
+#scope-view { height: 1fr; }
+#scope-view > Vertical, #scope-view Static { height: auto; }
+#scope-view .-warning { color: $warning; }
+#scope-problems { margin-bottom: 1; }
 #tree { height: 1fr; }
 Tree, Tree:focus {
     background: $background;
@@ -255,10 +267,10 @@ CommandList > .option-list--option-highlighted {
 .-narrow #top { layout: vertical; }
 .-narrow #lists { width: 100%; height: 1fr; }
 .-narrow #images-panel { display: none; }
-.-narrow #detail { width: 100%; height: 8; layout: horizontal; padding: 0 2; }
+.-narrow #detail { width: 100%; height: 10; layout: horizontal; padding: 0 2; }
 .-narrow #facts { width: 44; }
 .-narrow #actions { width: 1fr; }
-.-narrow #description { margin: 0; }
+.-narrow #facts > #description { margin: 0; }
 .-narrow .-wide-only { display: none; }
 .-narrow #workspace { margin: 0; }
 .-narrow #build { height: 1; border: none; padding: 0 3; }
@@ -276,3 +288,6 @@ CommandList > .option-list--option-highlighted {
 .-short.-wide #images-panel { display: none; }
 .-short.-wide.-output #build { height: 12; }
 .-short #note { display: none; }
+/* So that the actions can be seen without scrolling. */
+.-short.-wide #facts > #description, .-wide.-output #facts > #description { margin-bottom: 0; }
+.-short.-wide #workspace, .-wide.-output #workspace { margin-top: 0; }

@@ -15,7 +15,7 @@ from textual.widgets import DataTable, Input, Static
 from hdock.core import images
 from hdock.core.images import Image
 from hdock.core.inventory import EngagementStatus
-from hdock.text import image_size, modes_text
+from hdock.text import image_size, kind_text, modes_text
 from hdock.tui.palette import Command
 from hdock.tui.widgets import (
     BUSY_STYLE,
@@ -150,7 +150,7 @@ class EngagementsPanel(ListPanel):
         """The filter has changed, and maybe the selected row too."""
 
     def __init__(self, busy: Callable[[str], str | None]) -> None:
-        columns = (("ID", 16), ("State", 16), ("Modes", 10), ("Created", 22))
+        columns = (("ID", 16), ("Type", 5), ("State", 13), ("Modes", 10), ("Created", 17))
         super().__init__(
             "Engagements",
             EngagementsTable(columns, id="engagements"),
@@ -251,6 +251,7 @@ def _engagement_cells(status: EngagementStatus, busy: str | None) -> Row:
         state = (busy, BUSY_STYLE)
     return (
         (status.id, ""),
+        (kind_text(status), "$muted"),
         state,
         (modes_text(status.modes), "$muted"),
         (created_text(status), "$muted"),

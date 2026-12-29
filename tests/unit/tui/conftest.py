@@ -5,7 +5,20 @@ from contextlib import contextmanager
 import pytest
 from fake_core import NOW, FakeBuilder, FakeCore
 
-from hdock.core import clock, creation, engagements, files, host, images, inventory, workspaces
+from hdock.core import (
+    clock,
+    creation,
+    engagements,
+    files,
+    host,
+    images,
+    inventory,
+    metadata_changes,
+    metadata_form,
+    readiness,
+    scope_draft,
+    workspaces,
+)
 from hdock.tui import build as build_module
 from hdock.tui import main_screen
 from hdock.tui.app import HdockApp
@@ -32,6 +45,12 @@ def core(monkeypatch):
         monkeypatch.setattr(engagements, name, getattr(fake, name))
     for name in ("archive", "check_deletable", "delete"):
         monkeypatch.setattr(workspaces, name, getattr(fake, name))
+    for name in ("validate", "scope_status", "record_scope"):
+        monkeypatch.setattr(readiness, name, getattr(fake, name))
+    monkeypatch.setattr(readiness, "stamp", lambda workspace: (fake.stamps,))
+    monkeypatch.setattr(scope_draft, "open_draft", fake.open_draft)
+    monkeypatch.setattr(metadata_changes, "read", fake.read_details)
+    monkeypatch.setattr(metadata_form, "save", fake.save_details)
     # Without a terminal, Textual cannot lend it.
     monkeypatch.setattr(HdockApp, "suspend", lambda self: _suspended())
     monkeypatch.setattr(clock, "now", lambda: NOW)

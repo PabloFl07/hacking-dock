@@ -5,9 +5,11 @@ from datetime import timedelta
 from hdock.constants import APP_NAME
 from hdock.core.engagements import ActionResult
 from hdock.core.images import Image
-from hdock.core.inventory import ForeignDir
+from hdock.core.inventory import EngagementStatus, ForeignDir
+from hdock.core.readiness import Validation
 from hdock.core.safe_text import printable
 from hdock.core.scope import Scope, Target, Window
+from hdock.core.scope_versions import Change
 from hdock.core.workspaces import Archive
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
@@ -39,6 +41,27 @@ def image_size(image: Image) -> str:
 
 def modes_text(modes: tuple[str, ...]) -> str:
     return ",".join(modes) or "-"
+
+
+def kind_text(status: EngagementStatus) -> str:
+    """Whether it is a lab or an audit."""
+    if status.engagement is None:
+        return "-"
+    return status.engagement.kind.value
+
+
+def not_ready_text(validation: Validation) -> str | None:
+    """How much there is to do before starting it. None if nothing."""
+    count = len(validation.problems)
+    if count == 0:
+        return None
+    noun = "things"
+    if count == 1:
+        noun = "thing"
+    verb = "missing"
+    if validation.has_mistakes:
+        verb = "to fix"
+    return "{} {} {}".format(count, noun, verb)
 
 
 def ready_lines(engagement_id: str, result: ActionResult) -> list[str]:
@@ -74,6 +97,15 @@ def archive_warnings(archive: Archive) -> list[str]:
             + ", ".join(archive.renamed)
         )
     return warnings
+
+
+def change_heading(change: Change) -> str:
+    """What the lines of a change of the scope are."""
+    if change.previous is None:
+        return "No version of the scope is recorded. This is the scope now:"
+    if change.before is None:
+        return "There is no copy of the previous version to compare it with. This is all of it:"
+    return "This is what changes, from the version recorded last:"
 
 
 def scope_lines(scope: Scope) -> list[str]:

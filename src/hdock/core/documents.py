@@ -3,6 +3,7 @@
 The container can write to them, so nothing in them is taken for granted.
 """
 
+import difflib
 import errno
 import os
 import secrets
@@ -15,7 +16,7 @@ import yaml
 
 from hdock.core import confined
 from hdock.core.errors import HdockError
-from hdock.core.safe_text import MAX_SHOWN, NOT_SHOWABLE, is_showable, shown
+from hdock.core.safe_text import MAX_SHOWN, NOT_SHOWABLE, is_showable, printable, shown
 
 # Far more than anyone writes by hand: it only avoids filling the memory.
 _MAX_SIZE = 1_000_000
@@ -55,6 +56,17 @@ class Report:
 
     def warn(self, field: str, text: str) -> None:
         self.warnings.append(Problem(self.file, field, text))
+
+    def affects(self, field: str) -> bool:
+        """Whether a field could not be read well: itself, what it is in, or something in it."""
+        for known in self.problems:
+            if not known.field or field == known.field:
+                return True
+            if field.startswith(known.field + ".") or known.field.startswith(
+                (field + ".", field + "[")
+            ):
+                return True
+        return False
 
     @property
     def listing(self) -> str:
@@ -183,16 +195,6 @@ class _Loader(yaml.SafeLoader):
         return super().construct_mapping(node, deep)
 
 
-def load(file: Path, version: int, report: Report) -> Table | None:
-    """The contents of the file. None if they cannot be used, which is left in the report."""
-    try:
-        content = read(file)
-    except HdockError as error:
-        report.problem("", str(error))
-        return None
-    return versioned(content, version, report)
-
-
 def versioned(content: dict[Any, Any], version: int, report: Report) -> Table | None:
     """What was read, ready to be checked. None if it is of another version."""
     table = Table(content, "", report)
@@ -254,8 +256,12 @@ def parse(content: bytes) -> dict[Any, Any]:
 
 def write(file: Path, content: dict[Any, Any]) -> None:
     """Replaces the file in one go: if it fails, the previous one is left as it was."""
-    text = yaml.safe_dump(content, allow_unicode=True, sort_keys=False)
-    write_bytes(file, text.encode("utf-8"))
+    write_bytes(file, dump(content))
+
+
+def dump(content: dict[Any, Any]) -> bytes:
+    """As it goes in the file."""
+    return yaml.safe_dump(content, allow_unicode=True, sort_keys=False).encode("utf-8")
 
 
 def write_bytes(file: Path, content: bytes) -> None:
@@ -270,6 +276,18 @@ def write_bytes(file: Path, content: bytes) -> None:
         raise HdockError("Cannot write {}: {}".format(file, error.strerror)) from error
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def lines(content: bytes) -> tuple[str, ...]:
+    """What a file says, safe to show even if it is damaged."""
+    text = content.decode("utf-8", errors="replace")
+    return tuple(printable(line) for line in text.removesuffix("\n").split("\n"))
+
+
+def differences(before: bytes, now: bytes) -> tuple[str, ...]:
+    """The lines that change between two versions of a file, safe to show."""
+    found = difflib.unified_diff(lines(before), lines(now), "before", "now", lineterm="")
+    return tuple(found)
 
 
 def _key_name(key: Any) -> str:

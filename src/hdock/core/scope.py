@@ -79,6 +79,10 @@ class Checked:
     scope: Scope | None
     report: Report
 
+    @property
+    def has_mistakes(self) -> bool:
+        return self.scope is None
+
 
 def load(directory: Path, audit: bool) -> Checked:
     """Reads and checks the scope.

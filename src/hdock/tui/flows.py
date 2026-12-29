@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from hdock.core import creation, engagements, files, host, workspaces
 from hdock.core.engagements import ActionResult
 from hdock.core.errors import HdockError, unexpected
-from hdock.core.images import Image
+from hdock.core.metadata import AuditDetails, Kind
 from hdock.core.safe_text import printable
 from hdock.tui import terminal
 from hdock.tui.actions import Action
@@ -18,7 +18,8 @@ from hdock.tui.delete_dialogs import ArchivedScreen, DeleteAnswer, DeleteScreen
 from hdock.tui.detail import Row, only_container
 from hdock.tui.dialogs import ConfirmScreen
 from hdock.tui.files_screen import FilesScreen
-from hdock.tui.new_dialogs import NewScreen
+from hdock.tui.new_dialogs import New, NewScreen
+from hdock.tui.preparation import Preparation
 from hdock.tui.widgets import short_path
 
 if TYPE_CHECKING:
@@ -30,12 +31,23 @@ class Flows:
 
     def __init__(self, main: "MainScreen") -> None:
         self._main = main
+        self._preparation = Preparation(main)
         # The folders that are being opened, each one with its engagement.
         self._opening: set[tuple[str, PurePath]] = set()
 
     def start(self, row: Row) -> None:
-        report = self._change_reporter("running", "was already running")
-        self._main.begin(Action(row.status.id, "starting", engagements.start, report))
+        engagement_id = row.status.id
+        tell = self._change_reporter("running", "was already running")
+
+        def report(action: Action) -> None:
+            if action.error is None:
+                tell(action)
+                return
+            # It ended, so that it can be tried again without waiting for another read.
+            self._main.forget(action)
+            self._preparation.solve(engagement_id, action.error, partial(self.start, row))
+
+        self._main.begin(Action(engagement_id, "starting", engagements.start, report))
 
     def stop(self, row: Row) -> None:
         report = self._change_reporter("stopped", "was already stopped")
@@ -50,10 +62,10 @@ class Flows:
             try:
                 result = terminal.open_shell(engagement_id)
             except HdockError as error:
-                problem = str(error)
+                problem = error
         self._main.measure_again()
         if problem is not None:
-            self._main.show_error(problem)
+            self._preparation.solve(engagement_id, problem, partial(self.open_shell, row))
             return
         if result.warning is not None:
             self._main.warn(result.warning)
@@ -64,6 +76,16 @@ class Flows:
                 )
             )
         self._main.reload_now()
+
+    def edit_details(self, row: Row) -> None:
+        # Without them, the file is damaged, and the dialog says it.
+        kind = Kind.LAB
+        if row.status.engagement is not None:
+            kind = row.status.engagement.kind
+        self._preparation.edit_details(row.status.id, kind)
+
+    def show_scope(self, row: Row) -> None:
+        self._preparation.show_scope(row.status.id)
 
     def show_files(self, row: Row) -> None:
         def closed(error: HdockError | None) -> None:
@@ -103,11 +125,15 @@ class Flows:
         # On quitting nobody waits for it: by then the program is already on its own.
         threading.Thread(target=copy_context().run, args=(run,), daemon=True).start()
 
-    def create(self, dialog: NewScreen, engagement_id: str, image: Image, text: str) -> None:
+    def create(self, dialog: NewScreen, new: New) -> None:
         """What the dialog asks for. It stays open until the engagement is created."""
+        audit = None
+        if new.kind == Kind.AUDIT:
+            # Its details are asked for once it is created.
+            audit = AuditDetails()
 
         def operation(engagement_id: str) -> ActionResult:
-            creation.create(engagement_id, image, text)
+            creation.create(engagement_id, new.image, new.description, audit)
             return ActionResult(changed=True)
 
         def report(action: Action) -> None:
@@ -116,9 +142,14 @@ class Flows:
                 self._main.forget(action)
                 dialog.show_problem(str(action.error))
             else:
-                dialog.close_with(engagement_id)
+                dialog.close_with(new)
 
-        self._main.begin(Action(engagement_id, "creating", operation, report))
+        self._main.begin(Action(new.engagement_id, "creating", operation, report))
+
+    def created(self, new: New) -> None:
+        """Goes on with what an audit still needs."""
+        if new.kind == Kind.AUDIT:
+            self._preparation.edit_details(new.engagement_id, new.kind)
 
     def archive(self, row: Row) -> None:
         engagement_id = row.status.id

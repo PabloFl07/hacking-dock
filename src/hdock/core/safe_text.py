@@ -17,10 +17,10 @@ def is_showable(text: str) -> bool:
     return True
 
 
-def shown(value: str) -> str:
+def shown(value: str, longest: int = MAX_SHOWN) -> str:
     """A text of the file to put in a message: short, and without control characters."""
-    if len(value) > MAX_SHOWN:
-        value = value[:MAX_SHOWN] + "…"
+    if len(value) > longest:
+        value = value[:longest] + "…"
     return repr(value)
 
 

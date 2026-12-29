@@ -25,7 +25,7 @@ def test_new_engagement_is_created_and_selected(core):
         await terminal.press("i", "n", *"lab-qxs", "tab", *"SMB x")
         assert "~/.local/share/hdock/workspaces/lab-qxs" in terminal.text
         await terminal.press("enter")
-        assert core.calls == [("create", "lab-qxs", "hdock:new", "SMB x")]
+        assert core.calls == [("create", "lab-qxs", "lab", "hdock:new", "SMB x")]
         assert terminal.app.screen is terminal.main
         assert "lab-qxs: created" in terminal.text
         assert terminal.selected == "lab-qxs"
@@ -70,13 +70,13 @@ def test_image_can_be_chosen(core):
     core.images.append(built("old", "2026-12-14T10:00:00+01:00"))
 
     async def scenario(terminal):
-        await terminal.press("n", *"lab-smb", "tab", "tab")
+        await terminal.press("n", *"lab-smb", "tab", "tab", "tab")
         assert re.search(r"●\W+hdock:new +today 09:48 ", terminal.text)
         assert re.search(r"○\W+hdock:old", terminal.text)
         assert "10 days ago, rebuild it" in terminal.text
         assert terminal.text.count("rebuild it") == 1
         await terminal.press("down", "enter", "tab", "enter")
-        assert core.calls == [("create", "lab-smb", "hdock:old", "")]
+        assert core.calls == [("create", "lab-smb", "lab", "hdock:old", "")]
 
     use(scenario)
 
@@ -86,24 +86,24 @@ def test_arrows_move_between_the_fields(core):
 
     Case: the arrows go round the image list and never leave it, or change the image on the way.
     Affects: tui.new_dialogs.NewScreen
-    How: down from the ID to the last button and back up, with two images; then the second one
-        is chosen on the way to Create.
+    How: down from the ID to the last button and back up, through the types and two images;
+        then the second image is chosen on the way to Create.
     """
     core.images.append(built("old", "2026-12-14T10:00:00+01:00"))
 
     async def scenario(terminal):
         def place():
             focused = terminal.app.focused
-            if focused.id is not None:
+            if focused.id not in ("kind", "image"):
                 return focused.id
             return focused.query_one(".-selected").label.plain.split()[0]
 
         await terminal.press("n", *"lab-smb")
-        way = ["id", "text", "hdock:new", "hdock:old", "create", "cancel"]
+        way = ["id", "text", "lab", "audit", "hdock:new", "hdock:old", "create", "cancel"]
         for expected in way[1:]:
             await terminal.press("down")
             assert place() == expected
-        assert terminal.app.screen.query_one("RadioSet").pressed_index == 0
+        assert terminal.app.screen.query_one("#image").pressed_index == 0
         await terminal.press("left")
         assert place() == "create"
         await terminal.press("right")
@@ -111,8 +111,8 @@ def test_arrows_move_between_the_fields(core):
         for expected in reversed(way[:-1]):
             await terminal.press("up")
             assert place() == expected
-        await terminal.press("down", "down", "down", "space", "down", "enter")
-        assert core.calls == [("create", "lab-smb", "hdock:old", "")]
+        await terminal.press(*["down"] * 5, "space", "down", "enter")
+        assert core.calls == [("create", "lab-smb", "lab", "hdock:old", "")]
 
     use(scenario)
 
@@ -135,7 +135,7 @@ def test_failed_creation_keeps_what_was_typed(core):
         await terminal.press("2")
         assert "already exists" not in terminal.text
         await terminal.press("enter")
-        assert core.calls[-1] == ("create", "lab-web2", "hdock:new", "SMB")
+        assert core.calls[-1] == ("create", "lab-web2", "lab", "hdock:new", "SMB")
         assert terminal.selected == "lab-web2"
 
     use(scenario)

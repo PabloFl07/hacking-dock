@@ -59,9 +59,12 @@ src/hdock/
 │   ├── main.py        # index of commands, general options and errors
 │   ├── preparation.py # setup, build and images
 │   ├── daily.py       # create, start, shell, stop, ls, path and tui
+│   ├── edit.py        # edit
 │   ├── scope.py       # scope, and its questions before starting
+│   ├── editing.py     # the steps that edit and scope --edit share
 │   ├── cleanup.py     # rm, archive and prune
 │   ├── console.py     # writing, asking and cancelling
+│   ├── line_editor.py # questions with arrows and Tab
 │   └── arguments.py   # arguments that several commands take
 ├── tui/               # terminal interface (Textual)
 │   ├── app.py         # application, theme and quitting
@@ -71,12 +74,15 @@ src/hdock/
 │   ├── detail.py      # the selected engagement, and the actions of each state
 │   ├── build.py       # a build under way and its panel
 │   ├── flows.py       # what is done with an engagement, step by step
+│   ├── preparation.py # the same, for its details, its scope and what prevents starting
 │   ├── actions.py     # the actions under way and their threads
 │   ├── files_screen.py # the files of an engagement, as a tree
+│   ├── details_screen.py # the form with its details
+│   ├── scope_screens.py # its scope, and accepting a change
 │   ├── dialogs.py     # messages and questions
 │   ├── new_dialogs.py # building an image and creating an engagement
 │   ├── delete_dialogs.py # archiving and deleting
-│   ├── terminal.py    # the shell, and what is written without the interface
+│   ├── terminal.py    # the shell, the editor, and what is written without the interface
 │   ├── palette.py     # command palette
 │   ├── widgets.py     # what the panels share
 │   └── hdock.tcss     # styles
@@ -89,14 +95,18 @@ src/hdock/
 │   ├── containers.py  # the container of an engagement
 │   ├── markers.py     # .hdock: which directories are hdock's
 │   ├── metadata.py    # engagement.yaml: reads, checks and writes it
+│   ├── metadata_changes.py # changes it once created, and records each change
+│   ├── metadata_form.py # its details as the texts of a form
 │   ├── scope.py       # scope.yaml: reads and checks it
 │   ├── scope_versions.py # recorded versions of the scope, and what has changed
-│   ├── scope_draft.py # private copy of the scope while it is edited
+│   ├── scope_draft.py # edits the scope and records the version that results
+│   ├── drafts.py      # private copy of a file while it is edited
 │   ├── urls.py        # what a URL of the scope reaches
 │   ├── documents.py   # YAML of the workspace, read without trusting it
 │   ├── files.py       # what there is in a workspace, for the tree
 │   ├── confined.py    # files below a workspace, without following links
 │   ├── safe_text.py   # texts that cannot send codes to the terminal
+│   ├── typed_paths.py # paths as the user types them, and how they go on
 │   ├── zips.py        # writes a zip and checks it
 │   ├── images.py      # build and find images
 │   ├── tools.py       # reads and validates the tool lists
@@ -112,10 +122,13 @@ src/hdock/
 
 ```mermaid
 flowchart TD
-    cli --> creation & engagements & workspaces & images & host & scope_draft
-    tui --> creation & engagements & workspaces & files & images & host & tools
+    cli --> creation & engagements & workspaces & images & host & scope_draft & metadata_changes
+    tui --> creation & engagements & workspaces & files & images & host & tools & scope_draft & metadata_form
     workspaces --> engagements & inventory & journal & zips
-    scope_draft --> readiness & scope & scope_versions & documents & host & journal
+    scope_draft --> readiness & scope & scope_versions & drafts & host & journal
+    metadata_form --> metadata_changes & metadata
+    metadata_changes --> inventory & metadata & drafts & host & journal
+    drafts --> documents
     creation --> containers & markers & images & metadata & scope & scope_versions & documents & journal
     engagements --> readiness & inventory & containers & images & podman & metadata & scope_versions & journal
     readiness --> inventory & metadata & scope & scope_versions & documents & journal
@@ -131,7 +144,7 @@ flowchart TD
     podman --> process
 ```
 
-The diagram leaves out `paths`, `errors`, `constants`, `clock` and `safe_text`, which almost every module uses. For the interfaces it shows only the modules that do something: they also use others that only read or check data.
+The diagram leaves out `paths`, `typed_paths`, `errors`, `constants`, `clock` and `safe_text`, which almost every module uses. For the interfaces it shows only the modules that do something: they also use others that only read or check data.
 
 Rules, checked in `tests/unit/test_architecture.py`:
 
@@ -198,7 +211,7 @@ Inside, you work as root. With rootless Podman, that root is equivalent to your 
 
 Its contents are described in the [manual](usage.md#6-where-the-data-is-stored). Two files belong to `hdock`, and the user writes `scope.yaml`:
 
-- **`engagement.yaml`** stores the engagement data and the exact image: tag, ID, Kali digest and date.
+- **`engagement.yaml`** stores the engagement data and the exact image: tag, ID, Kali digest and date. The user may change it too, except what only `hdock` knows.
 - **`.hdock`** is the identity marker. It is written when the engagement is created and never changes:
 
 ```json
@@ -243,9 +256,13 @@ Each line of `management.log` has the operator and the version of `hdock`.
 |---|---|
 | It is the same | Go on |
 | It is different, and the container has never been started | Record it without a reason, and go on |
-| It is different, and it has been started, or the log has no version | Stop. The CLI shows the differences, asks for the reason and tries again; without a terminal, and in the TUI, the error says which command records it |
+| It is different, and it has been started, or the log has no version | Stop. The CLI and the TUI show the differences, ask for the reason and try again; without a terminal, the error says which command records it |
 
 `--edit` writes the copy, then `scope.yaml`, and the line last. If something fails halfway, the file is not the last version recorded, and the next start notices.
+
+**The details** in `engagement.yaml` have an `edit` line for each change made with `hdock`, with the fields that change and their values before and after. `metadata_changes.save` is the only way to change them, from the editor, the form or `--authorization`: it reads the file again, and saves nothing if it is not the one the edition started from. Changes made directly in the file are allowed and not noticed.
+
+In both files, **missing is not wrong**: what an audit still needs can be saved and only prevents starting it, while a mistake is never saved.
 
 A logging failure is never silent:
 
@@ -329,7 +346,7 @@ source = "apt"
 
 **Add a mode.** A new file in that directory, with `description` and its tools. The name of the file is the name of the mode. For now, `apt` is the only supported source.
 
-**Add a command.** The logic goes in `core`, and only the input and output in the module of `cli/` with similar commands. `cli/main.py` has the list of commands, in the order of the help. In the TUI, the actions of each state are in `ACTIONS`, in `detail.py`, the palette takes them from there, and what each one does is in `flows.py`. If it needs another Podman command, add it in `podman.py`.
+**Add a command.** The logic goes in `core`, and only the input and output in the module of `cli/` with similar commands. `cli/main.py` has the list of commands, in the order of the help. In the TUI, the actions of each state are in `ACTIONS`, in `detail.py`, the palette takes them from there, and what each one does is in `flows.py` or `preparation.py`. If it needs another Podman command, add it in `podman.py`.
 
 ## 14. What is missing
 

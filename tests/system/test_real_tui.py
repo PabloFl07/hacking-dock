@@ -241,3 +241,23 @@ def test_scope_is_edited_from_the_tui(tui, real):
         "shell_open",
         "shell_close",
     ]
+
+
+@pytest.mark.parametrize("moment", ["editor", "dialog"])
+def test_closing_the_window_leaves_no_copy(tui, real, moment):
+    """Closing the window while the scope is edited from the TUI deletes the private copy.
+
+    Case: the scope of a client stays in memory until the session is closed.
+    Affects: core.drafts.private_copy, tui.preparation
+    How: the terminal is closed with the editor open, and with the changes still to be accepted.
+    """
+    runtime = Path(real.env["XDG_RUNTIME_DIR"])
+    before = set(runtime.glob("hdock-*"))
+    tui.expect_new("Restrictions:", lambda: tui.send("p"))
+    tui.expect_new("Add a line:", lambda: tui.send("e"))
+    if moment == "dialog":
+        tui.expect_new("+# Mine", lambda: tui.send("# Mine\r"))
+    assert set(runtime.glob("hdock-*")) - before
+    tui.hang_up()
+    wait_until(lambda: set(runtime.glob("hdock-*")) <= before, "the copy to be deleted")
+    assert "# Mine" not in (tui.workspace / "scope.yaml").read_text(encoding="utf-8")

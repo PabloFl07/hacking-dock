@@ -143,7 +143,7 @@ hdock scope acme-web --reason "The client adds a server"
 
 - **The reason is needed from the first start.** Before that nothing could be tested, so you can fill in the scope without explaining it.
 - **Every version is kept** in `logs/scope/`, and `logs/management.log` says when each one was recorded, by whom and why. That is how you know what applied in each session.
-- **The copy is in memory**, in `$XDG_RUNTIME_DIR`, and is deleted when you finish. Your editor may keep its own copies somewhere else, such as undo history or swap files.
+- **The copy is in memory**, in `$XDG_RUNTIME_DIR`, and is deleted when you finish, or if you close the window. Your editor may keep its own copies somewhere else, such as undo history or swap files.
 - Like the other logs, these can be changed from inside the container.
 
 **An application** (`type: app`) can be a URL or any other name:

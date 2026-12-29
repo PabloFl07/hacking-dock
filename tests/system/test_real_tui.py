@@ -261,3 +261,18 @@ def test_closing_the_window_leaves_no_copy(tui, real, moment):
     tui.hang_up()
     wait_until(lambda: set(runtime.glob("hdock-*")) <= before, "the copy to be deleted")
     assert "# Mine" not in (tui.workspace / "scope.yaml").read_text(encoding="utf-8")
+
+
+def test_tui_comes_back_if_the_editor_fails(tui):
+    """If the editor cannot be used, the TUI takes the terminal back and says why.
+
+    Case: the user is left in the terminal, without the TUI and without a shell.
+    Affects: tui.preparation.Preparation._edit_until_valid
+    How: an editor that is no longer there; then the TUI is closed from the keyboard.
+    """
+    (tui.workspace.parent.parent / "my editor").unlink()
+    tui.expect_new("Restrictions:", lambda: tui.send("p"))
+    tui.expect_new("Cannot run", lambda: tui.send("e"))
+    tui.expect_new("Restrictions:", lambda: tui.send("\r"))
+    tui.send("\x11")
+    assert tui.wait() == 0

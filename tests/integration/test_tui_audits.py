@@ -29,7 +29,11 @@ def lent_terminal(monkeypatch):
 
     @contextmanager
     def suspended():
-        yield
+        try:
+            yield
+        except BaseException as error:
+            # The real one would not take the terminal back.
+            pytest.fail("The TUI is left suspended: {!r}".format(error))
 
     monkeypatch.setattr(HdockApp, "suspend", lambda self: suspended())
 

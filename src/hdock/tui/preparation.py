@@ -181,8 +181,15 @@ class Preparation:
     async def _edit_until_valid(self, engagement_id: str, draft: Draft) -> Checked | None:
         """What is missing in an audit can wait. None if what was typed is discarded."""
         while True:
+            problem = None
             with self._main.app.suspend():
-                terminal.edit(draft)
+                # An error that left this block would leave the TUI without the terminal.
+                try:
+                    terminal.edit(draft)
+                except HdockError as error:
+                    problem = error
+            if problem is not None:
+                raise problem
             checked = draft.check()
             if not checked.has_mistakes:
                 return checked

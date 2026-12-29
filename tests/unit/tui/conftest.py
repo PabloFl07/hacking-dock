@@ -26,7 +26,11 @@ from hdock.tui.app import HdockApp
 
 @contextmanager
 def _suspended():
-    yield
+    try:
+        yield
+    except BaseException as error:
+        # The real one would not take the terminal back.
+        pytest.fail("The TUI is left suspended: {!r}".format(error))
 
 
 @pytest.fixture

@@ -4,6 +4,8 @@ Podman containers for security engagements, with its own Kali image: one contain
 
 > ⚠️ **Not yet suitable for real engagements.** It does not check authorization or scope, and data is stored unencrypted. Use it only with labs and machines of your own.
 
+> ⚠️ **Rough to use.** User experience is not a priority yet, so the application may be inconvenient to use.
+
 - **Separate:** each engagement has its own container and directory, and cannot see the others'.
 - **Frozen:** the image does not change once built, so the tools are the same from start to finish.
 - **Logged:** every shell command is saved with its time and exit code.
